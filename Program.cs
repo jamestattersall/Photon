@@ -167,8 +167,7 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
             return Results.Ok(resp);
         }
 
-        // Parse "UHB\pamJamesT" or "pamJamesT"
-        string domain = "UHB"; // Default domain if user omits "UHB\"
+        string domain = ""; // Default domain if user 
         string username = request.userName.Trim();
 
         if (username.Contains('\\'))
