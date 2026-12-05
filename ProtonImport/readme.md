@@ -541,25 +541,27 @@ x=start of block
 
 Bytes x+0 to x+11: StringVar: Item title.
 
-Byte x+12: UINT8: flag
+Byte x+12: not read
 
-Byte x+13: UINT8: Privilege – display item only if <= Privilege defined in PASSWD.DBS
+Byte x+13: UINT8: Flags (bit 32 = item is for editing) → MenuItems.Flags
 
-Byte x+14: UINT8: Priv2
+Byte x+14: UINT8: Priv1 – display item only if <= privilege defined in PASSWD.DBS → MenuItems.Priv1
 
-Byte x+15: UINT8: Function
+Byte x+15: UINT8: Priv2 → MenuItems.Priv2
 
-Bytes x+16 to x+17: UINT16: P1 (optional parameters)
+Bytes x+16 to x+19: String (4 chars): Function code, e.g. SCRN, CHGE, RUNT, RUNQ → MenuItems.Function
 
-Bytes x+18 to x+19: UINT16: P2
+Bytes x+20 to x+21: INT16: P1 (optional parameters)
 
-Bytes x+20 to x+21: UINT16: P3
+Bytes x+22 to x+23: INT16: P2
 
-Bytes x+22 to x+23: UINT16: P4
+Bytes x+24 to x+25: INT16: P3
 
-Bytes x+24 to x+25: UINT16: Start menu ID
+Bytes x+26 to x+27: INT16: P4
 
-Bytes x+26 to x+27: UINT16: Next menu ID
+Bytes x+28 to x+29: INT16: Start menu ID
+
+Bytes x+30 to x+31: INT16: Next menu ID
 
 x+32: the start of the next menu item block
 
