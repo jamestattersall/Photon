@@ -35,7 +35,8 @@ namespace ProtonImport.Proton
     {
         // the New (AKA READ) code types
 
-        public string Name => GetString(64, 80);
+        // 32 bytes; followed at 96 by the word-separator characters and at 128 by the stop words
+        public string Name => GetString(64, 32);
     }
 
 
