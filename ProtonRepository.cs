@@ -461,7 +461,7 @@ public class DatedValue
 
 public class UserStarter
 {
-    public int Privilege { get; set; }
+    public int Priv { get; set; }
     public int FunctionId { get; set; }
     public int Parameter { get; set; }
     public int EntityTypeId { get; set; }
