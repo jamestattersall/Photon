@@ -78,7 +78,7 @@ namespace ProtonImport.Proton
 
             _fileHandle = File.OpenHandle(Path.Combine(ProtonBase.ProtonFolderPath, dbName), FileMode.Open, FileAccess.Read, FileShare.Read);
             FileLength = RandomAccess.GetLength(_fileHandle);
-            NPages = (int)FileLength/PageLength;
+            NPages = (int)(FileLength / PageLength);
             _pageBuffer = new byte[PageLength];
             DbName = dbName;
         }
