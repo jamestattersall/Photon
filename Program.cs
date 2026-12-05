@@ -191,8 +191,8 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
         {
             // Handle UPN format (e.g., pamJamesT@uhb.nhs.uk)
             var parts = username.Split('@', 2);
-            username = parts[1];
-            domain = parts[0];
+            username = parts[0];
+            domain = parts[1];
         }
 
         if (!WindowsAuthHelper.ValidateAdCredentialsLdaps(domain, username, request.nPwd, out string error))
