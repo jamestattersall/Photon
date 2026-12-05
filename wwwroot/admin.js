@@ -16,7 +16,7 @@ async function api(url, body) {
             headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' }
         })
     if (response.status === 401 || response.status === 403) {
-        admin.status = 'denied'
+        ui.status = 'denied'
         throw new Error('Not authorised')
     }
     const text = await response.text()
@@ -34,6 +34,7 @@ const query = params => {
 
 const toText = v => v === null || v === undefined ? '' : String(v)
 
+let ui = null          // the template's scope, set by init (see the end of this file)
 let searchTimer = null
 let optionTimers = {}
 
@@ -54,6 +55,7 @@ const admin = reactive({
     spec(name) { return this.tables.find(t => t.name.toLowerCase() === name.toLowerCase()) },
 
     async init() {
+        ui = this
         try {
             this.tables = await api('Admin/Tables')
             this.status = 'ready'
@@ -273,5 +275,6 @@ const admin = reactive({
     },
 })
 
+// v-scope copies admin's fields into a new scope object that the template reads, so state
+// must be changed through that scope: init runs from @vue:mounted (this = the scope), not admin.init().
 createApp({ admin }).mount()
-admin.init()

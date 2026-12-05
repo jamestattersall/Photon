@@ -96,7 +96,7 @@
     </style>
 </head>
 
-<body v-scope="admin" v-cloak>
+<body v-scope="admin" @vue:mounted="init()" v-cloak>
     <nav class="navbar navbar-dark bg-dark px-3">
         <span class="navbar-brand mb-0 h1">Photon admin</span>
         <a class="btn btn-sm btn-outline-light" href="./">Back to Photon</a>
@@ -123,7 +123,6 @@
             re-syncs these tables from Proton, so it overwrites edits made here and deletes rows that aren't in Proton.
         </div>
         <div class="row">
-            {{listed.length}}
             <div class="col-md-2 sidebar mb-3">
                 <div class="list-group">
                     <a v-for="t in listed" :key="t.name" class="list-group-item list-group-item-action"
