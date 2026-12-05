@@ -15,6 +15,7 @@ The files include base.dbs, entity.dbs, data.dbs, item.dbs. dict.dbs, code.dbs, 
 
 The app presents a console with options to set the settings required to create the SQL connection string and the path to the Proton .dbs files.
 The settings are stored in the application root/appsettings.json. Integrated security is used for SQL connection to avoid storing passwords in the app. 
+For testing, `DebugMaxEntities` in appsettings.json (edit the file; 0 = all) limits a values load to the first n entities. It only takes effect in a Debug build and is ignored in Release.
 
 When the settings have been entered, the option load/update metadata creates the SQL database and populates the SQL tables with the metadata required to interpret the proton data. This metadata includes screen layouts, field names, captions, menu structures, encrypted passwords etc.
 

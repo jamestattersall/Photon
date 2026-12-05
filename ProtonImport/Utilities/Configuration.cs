@@ -361,6 +361,9 @@ namespace ProtonImport.Utilities
         public List<int> ExcludeItems { get; set; } = [];
         public List<int> OnlyTheseEntities { get; set; } = [];
         public bool NoLoad { get; set; } = false;
+        // Debug builds only: load values for at most this many entities when
+        // OnlyTheseEntities is empty (0 = all). Ignored in Release builds.
+        public int DebugMaxEntities { get; set; } = 0;
         public  DateTime LastUpdate { get; set; } = DateTime.MinValue;
 
 

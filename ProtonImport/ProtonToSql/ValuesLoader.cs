@@ -516,6 +516,14 @@ namespace ProtonImport.ProtonToSql
             if (Utilities.ConfigurationManager.AppSettings.OnlyTheseEntities.Count == 0)
             {
                 nEntities = vrx.NPages;
+#if DEBUG
+                int debugMax = Utilities.ConfigurationManager.AppSettings.DebugMaxEntities;
+                if (debugMax > 0 && debugMax < nEntities)
+                {
+                    nEntities = debugMax;
+                    Log.Warning($"Debug build: DebugMaxEntities limits the load to the first {nEntities} entities.");
+                }
+#endif
                 Log.Information($"Loading values for {nEntities} entities..");
                 prog.WriteProgressBar(0);
 
