@@ -24,6 +24,18 @@ GO
 
 
 -- -----------------------------------------------------------------------------
+-- QuarkProcedures: Quark source code, one row per procedure (QuarkLoader).
+-- EF creates it in a new database; this adds it to databases created before it
+-- existed (EnsureCreated does not alter an existing database).
+-- -----------------------------------------------------------------------------
+IF OBJECT_ID(N'dbo.QuarkProcedures', N'U') IS NULL
+    CREATE TABLE dbo.QuarkProcedures (
+        Id int NOT NULL CONSTRAINT PK_QuarkProcedures PRIMARY KEY,
+        Source varchar(max) NOT NULL);
+GO
+
+
+-- -----------------------------------------------------------------------------
 -- Foreign keys: the importer disables them for every load (NOCHECK), which
 -- leaves them untrusted, so they neither enforce anything nor help the query
 -- optimiser. Dropped so the schema says what is actually true.

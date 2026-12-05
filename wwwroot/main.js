@@ -29,7 +29,7 @@ const app = reactive({
     idValues: [],
     page: 0,
     nPages: 0,
-    userStarter: { id: 1, functionId: 1, privilege: 255, parameter: 50, entityTypeId: 1, idLineViewId: 128, indexTypeId: 1 },
+    userStarter: { id: 1, functionId: 1, priv: 255, parameter: 50, entityTypeId: 1, idLineViewId: 128, indexTypeId: 1 },
     pPwd: '',
     loginMessage: "",
     loadMessage: "",
@@ -45,8 +45,14 @@ const app = reactive({
     lookupsPage: 0,
     graphData: graphics,
     longText: '',
+    quarkOutput: '',   // details of the last Quark run (mainMode 4)
+    quarkStatus: null, // { message, reports } shown on row 20 after a Quark run
+    typeOutput: { cleared: false, segments: [] }, // Quark type output drawn over the view
+    typeCursor: { x: 0, y: 3 }, // where the next type output starts; reset when the view refreshes
+    quarkWaiting: null, // { kind, resolve } while a procedure waits for a patient (run "SLCT") or on a screen (run "SCRN")
     userName: '',
     nPwd: '',
+    isAdmin: false, // may open admin.html (AuthSettings:AdminRoles)
     valueClicked(a, v) {
         if (this.isEditable) {
             this.edit(a, v)
@@ -114,6 +120,7 @@ const app = reactive({
     logout() {
         this.loginMessage = "";
         this.userStarter = null;
+        this.isAdmin = false;
         this.menuHistory = [];
         this.sideMode = 0;
         this.nPwd = "";
@@ -136,6 +143,7 @@ const app = reactive({
                 } else {
                     this.loginMessage = data.message;
                     this.userStarter = data.userStarter
+                    this.isAdmin = data.isAdmin
                     
                     this.getEntityTypes();
                     resetLoginTimer()
@@ -379,6 +387,7 @@ const app = reactive({
         try {
 
             this.editingValue = null;
+            this.clearTypeOutput();
             const request = ++mainValuesRequest;
             const url = `ViewValues/${this.view.id},${this.entityId},${page}`;
 
@@ -442,6 +451,7 @@ const app = reactive({
         this.view = view
         this.mainMode = 1;
         this.page = 0
+        this.clearTypeOutput()
    
         if (this.entityId > 0) {
             this.getMainValues();
@@ -525,6 +535,8 @@ const app = reactive({
 
 
     setEntity(entityId) {
+        // a running procedure is waiting for a patient (run "SLCT"): this is the answer
+        if (this.quarkWaiting?.kind === 'patient') this.quarkWaiting.resolve(entityId)
         this.entityId = entityId
         this.page = 0
         if (indexTimer) {
@@ -640,6 +652,13 @@ const app = reactive({
             case '6':
                 this.saveEdits();
                 break;
+
+            case 'RUNT':
+            case 'RUNQ':
+                // Parameter1 is the procedure (0: ask for it); Parameter2-4 are its p2-p4
+                this.runQuark(item.parameter1, [item.parameter2, item.parameter3, item.parameter4],
+                    item.function === 'RUNQ' && item.parameter3 == 1)   // RUNQ with Parameter3 = 1: Compile
+                break;
             default:
             // code block
         }
@@ -648,6 +667,209 @@ const app = reactive({
         } else if (item.startMenuId !== 0) {
             this.getMenu(item.startMenuId)
         }
+    },
+    // type output stays on the view until it refreshes; the next type then starts again at 0,3
+    clearTypeOutput() {
+        this.typeOutput = { cleared: false, segments: [] }
+        this.typeCursor = { x: 0, y: 3 }
+        if (!this.quarkWaiting) this.quarkStatus = null
+    },
+    // Runs a Quark procedure for the current entity. Menu items without a procedure Id in
+    // parameter1 (Run, Compile, Interpret) ask for it; a negative Id is a user procedure.
+    // type output is drawn over the view, continuing from the last type output; each report
+    // comes back as text that opens in its own window.
+    runQuark(procedureId, parameters = [], compileOnly = false) {
+        let id = Number(procedureId) || 0
+        if (id === 0) {
+            const input = window.prompt('Procedure number:')
+            if (input === null) return
+            id = Number.parseInt(input.trim(), 10)
+            if (!Number.isInteger(id) || id === 0) {
+                this.quarkStatus = { message: `"${input}" is not a procedure number`, reports: [] }
+                return
+            }
+        }
+        this.mainMode = 1
+        this.quarkWaiting?.resolve(null)   // a procedure still waiting (on a screen, for a patient) is stopped
+        this.runQuarkWithAnswers(id, parameters, compileOnly)
+    },
+    // The server stops a run at the first prompt()/yes() it has no answer for and returns the question
+    // with the screen output so far. Each question is asked with a browser dialog and the procedure is
+    // run again from the start with all the answers so far (runs write nothing, so each replay reaches
+    // the same point). Output is always applied to the screen as it was before the run started.
+    async runQuarkWithAnswers(id, parameters = [], compileOnly = false) {
+        const [p2, p3, p4] = parameters.map(p => Number(p) || 0)
+        let before = { output: this.typeOutput, cursor: this.typeCursor }
+        const answers = []
+        // replays always start from the entity the run started with; a patient selected during the
+        // run (run "SLCT") is one of the answers, so the replay selects it again at the same point
+        const entityId = this.entityId || 0
+        // uno: a unique session number for the run, the same for every replay
+        const sessionNumber = 10000 + Math.floor(Math.random() * 90000)
+        const name = `Procedure ${Math.abs(id)}`
+        this.quarkStatus = { message: `Running ${name.toLowerCase()}..`, reports: [] }
+
+        while (true) {
+            let r
+            try {
+                r = await fetchWrapper.post('RunQuark', {
+                    procedureId: id, entityId, p2: p2 ?? 0, p3: p3 ?? 0, p4: p4 ?? 0, compileOnly, sessionNumber,
+                    x: before.cursor.x, y: before.cursor.y, answers
+                })
+            } catch (error) {
+                console.error(error)
+            }
+            if (!r) {
+                this.quarkStatus = { message: `${name}: request failed`, reports: [] }
+                return
+            }
+
+            // run "SCRN": show the screen first. Showing a new view refreshes it, which clears what was on
+            // screen before the run; the run's own output (typed before the SCRN) is then drawn on top
+            if (r.view && this.showQuarkScreen(r.view)) {
+                before = { output: { cleared: false, segments: [] }, cursor: before.cursor }
+            }
+            const screen = r.screen ?? { cleared: false, segments: [], x: before.cursor.x, y: before.cursor.y }
+            this.typeOutput = screen.cleared ? { cleared: true, segments: screen.segments }
+                : { cleared: before.output.cleared, segments: [...before.output.segments, ...screen.segments] }
+            this.typeCursor = { x: screen.x, y: screen.y }
+
+            if (r.input?.kind === 'screen') {
+                // the procedure waits while the user is on the screen; Continue runs the rest of it
+                this.quarkStatus = { message: `${name} is waiting`, reports: [], continue: true, cancel: true }
+                const go = await new Promise(resolve => { this.quarkWaiting = { kind: 'screen', resolve } })
+                this.quarkWaiting = null
+                if (go === null) {
+                    this.quarkStatus = { message: `${name}: stopped`, reports: [] }
+                    return
+                }
+                answers.push('shown')
+                this.quarkStatus = { message: `Running ${name.toLowerCase()}..`, reports: [] }
+                continue
+            }
+
+            if (r.input?.kind === 'patient') {
+                // run "SLCT": the user picks a patient from the search panel (setEntity answers), or cancels
+                this.sideMode = 1
+                this.quarkStatus = { message: 'Select a patient from the list', reports: [], cancel: true }
+                setTimeout(() => document.getElementById('#searchEntity')?.focus(), 0)
+                const picked = await new Promise(resolve => { this.quarkWaiting = { kind: 'patient', resolve } })
+                this.quarkWaiting = null
+                if (picked === null) {
+                    this.quarkStatus = { message: `${name}: no patient selected`, reports: [] }
+                    return
+                }
+                answers.push(String(picked))
+                // selecting a patient refreshes the view, so the procedure's output starts afresh
+                before = { output: { cleared: false, segments: [] }, cursor: { x: 0, y: 3 } }
+                this.quarkStatus = { message: `Running ${name.toLowerCase()}..`, reports: [] }
+                continue
+            }
+
+            if (r.input) {
+                // let the page draw what the procedure typed before the question, then ask it
+                this.quarkStatus = { message: r.input.question, reports: [] }
+                await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
+                if (r.input.kind === 'yes') {
+                    answers.push(window.confirm(r.input.question || 'Yes?') ? 'Y' : 'N')
+                } else {
+                    const answer = window.prompt(r.input.question || 'Enter a value:', '')
+                    if (answer === null) {
+                        this.quarkStatus = { message: `${name}: cancelled`, reports: [] }
+                        return
+                    }
+                    answers.push(answer)
+                }
+                this.quarkStatus = { message: `Running ${name.toLowerCase()}..`, reports: [] }
+                continue
+            }
+
+            const lines = [`${name}: ${r.ok ? 'finished' : 'failed'}`]
+            if (answers.length) lines.push('', 'Answers:', ...answers.map((a, i) => `${i + 1}. ${a}`))
+            if (r.exitMessage) lines.push('', r.exitMessage)
+            if (r.error) lines.push('', r.error)
+            if (r.reports?.length) lines.push('', `Reports: ${r.reports.length}`)
+            if (r.warnings?.length) lines.push('', 'Warnings:', ...r.warnings)
+            this.quarkOutput = lines.join('\n')
+
+            this.quarkStatus = {
+                message: r.error ?? r.exitMessage ?? '',
+                reports: r.reports ?? [],
+                details: !r.ok || r.warnings?.length > 0,
+            }
+            return
+        }
+    },
+    // run "SCRN" p1=view st=menu: display that view for the procedure's current entity, with the menu.
+    // Returns true if the view was (re)loaded, which clears what was on screen.
+    showQuarkScreen(s) {
+        let entityChanged = false
+        if (s.entityId > 0 && s.entityId !== this.entityId) {
+            this.entityId = s.entityId
+            this.page = 0
+            this.getIdValues()
+            entityChanged = true
+        }
+        const view = this.entityType.views?.find(v => v.id == s.viewId)
+            ?? this.entityTypes.flatMap(t => t.views ?? []).find(v => v.id == s.viewId)
+        let refreshed = false
+        if (!view) {
+            console.warn(`run "SCRN": view ${s.viewId} not found`)
+        } else if (entityChanged || this.view?.id !== view.id) {
+            this.setView(view)
+            refreshed = true
+        }
+        if (s.menuId > 0) this.getMenu(s.menuId)
+        return refreshed
+    },
+    // the status line after a Quark run: the exit/error message, then links to each report and to the details
+    get quarkStatusItems() {
+        const s = this.quarkStatus
+        if (!s) return []
+        const message = (s.message ?? '').substring(0, 60)
+        const items = [{ x: 1, text: message, kind: 'message' }]
+        let x = message.length > 0 ? message.length + 3 : 1
+        for (const r of s.reports ?? []) {
+            const text = `[${this.reportName(r)}]`
+            items.push({ x, text, kind: 'report', report: r })
+            x += text.length + 1
+        }
+        if (s.details) items.push({ x, text: '[Details]', kind: 'details' })
+        if (s.continue) {
+            items.push({ x, text: '[Continue]', kind: 'continue' })
+            x += '[Continue] '.length
+        }
+        if (s.cancel) items.push({ x, text: '[Cancel]', kind: 'cancel' })
+        return items.filter(i => i.text.length > 0)
+    },
+    quarkStatusClicked(item) {
+        if (item.kind === 'report') this.openReport(item.report)
+        else if (item.kind === 'details') this.mainMode = 4
+        else if (item.kind === 'continue') this.quarkWaiting?.resolve(true)
+        else if (item.kind === 'cancel') this.quarkWaiting?.resolve(null)
+    },
+    reportName(r) {
+        return r.file || r.title || `Report ${r.channel}`
+    },
+    // Opens a report in a new window, where it can be read, printed or saved as a text file
+    openReport(r) {
+        const esc = s => (s ?? '').replace(/[&<>"']/g,
+            c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+        const name = this.reportName(r)
+        const fileName = /\.\w+$/.test(name) ? name : name + '.txt'
+        const textUrl = URL.createObjectURL(new Blob([r.text], { type: 'text/plain' }))
+        const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)}</title>
+<style>
+  body { margin: 1em; font-family: Fira Code, Consolas, monospace; }
+  pre { font-family: inherit; font-size: 10pt; white-space: pre; }
+  .bar { margin-bottom: 1em; font-family: system-ui, sans-serif; }
+  .bar a, .bar button { margin-right: 1em; }
+  @media print { .bar { display: none; } }
+</style></head><body>
+<div class="bar"><button onclick="window.print()">Print</button><a href="${textUrl}" download="${esc(fileName)}">Save as ${esc(fileName)}</a></div>
+<pre>${esc(r.text)}</pre></body></html>`
+        const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
+        window.open(url, '_blank')
     },
     setAdvanced() {
         if (!this.isAdvanced) {

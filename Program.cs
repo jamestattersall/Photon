@@ -52,7 +52,13 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         };
     });
 
-builder.Services.AddAuthorization();
+// Admin page (/Admin endpoints): login adds the PhotonAdmin role to the cookie when the user holds
+// one of AuthSettings:AdminRoles. The cookie scheme is named so the role is read from the cookie.
+const string AdminRole = "PhotonAdmin";
+builder.Services.AddAuthorization(options =>
+    options.AddPolicy("Admin", policy => policy
+        .AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
+        .RequireRole(AdminRole)));
 builder.Services.AddAuthentication(NegotiateDefaults.AuthenticationScheme).AddNegotiate();
 
 builder.Host.UseSerilog((context, configuration) =>
@@ -103,6 +109,7 @@ if (string.IsNullOrWhiteSpace(connectionString))
 }
 
 Photon.ProtonRepository repository = new(connectionString);
+Photon.QuarkService quark = new(connectionString);
 
 app.MapGet("/EntityTypes", async () =>
     await repository.GetEntityTypes()).RequireAuthorization();
@@ -117,7 +124,12 @@ app.MapGet("/AttributeUse/{attributeId}", async (int attributeId) =>
     await repository.GetAttributeUse(attributeId)).RequireAuthorization();
 
 app.MapGet("/ViewValues/{viewId},{entityid},{page}", async (int viewId, int entityId, int page = 0) =>
-    await repository.GetViewValues(viewId, entityId, page)).RequireAuthorization();
+    await quark.AddCalculatedValues(viewId, entityId, page, await repository.GetViewValues(viewId, entityId, page))).RequireAuthorization();
+
+// POST: the body carries the answers to the procedure's prompt()/yes() questions so far (any text)
+app.MapPost("/RunQuark", async (Photon.RunQuarkRequest request) =>
+    await quark.RunProcedure(request.ProcedureId, request.EntityId, request.X, request.Y, request.Answers ?? [],
+        request.P2, request.P3, request.P4, request.CompileOnly, request.SessionNumber)).RequireAuthorization();
 
 app.MapGet("/IdValues/{entityid}", async (int entityId) =>
     await repository.GetIdValues(entityId)).RequireAuthorization();
@@ -166,8 +178,7 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
             resp.Message = "Username and password are required.";
             return Results.Ok(resp);
         }
-
-        string domain = ""; // Default domain if user 
+        string domain = "";
         string username = request.userName.Trim();
 
         if (username.Contains('\\'))
@@ -242,7 +253,15 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
         resp.Message = "Login successful, loading...";
         resp.IsAuthenticated = true;
         resp.UserStarter = userStarter;
-        
+
+        var adminRoles = new HashSet<string>(config.GetSection("AuthSettings:AdminRoles").Get<string[]>() ?? [], StringComparer.OrdinalIgnoreCase);
+        if (princ.Claims.Any(c => adminRoles.Contains(WindowsAuthHelper.GetClaimName(c))))
+        {
+            resp.IsAdmin = true;
+            princ = new ClaimsPrincipal(princ.Identities);
+            princ.AddIdentity(new ClaimsIdentity([new Claim(ClaimTypes.Role, AdminRole)], AdminRole));
+        }
+
         await httpContext.SignInAsync(
         CookieAuthenticationDefaults.AuthenticationScheme,
         princ,
@@ -275,5 +294,54 @@ app.MapPost("/BatchUpdate", async (Photon.BatchRequestDto request) =>
         return Results.Problem(detail: ex.Message, statusCode: 500, title: "An error occurred while processing the batch.");
     }
 }).RequireAuthorization();
+
+// ---- Admin page: edit metadata (attributes, views, lookups, menus, ...); see AdminRepository ----
+Photon.AdminRepository adminRepository = new(connectionString);
+var admin = app.MapGroup("/Admin").RequireAuthorization("Admin");
+
+// AdminException (bad value, row in use, ...) → 400 with its message for the page to show
+static async Task<IResult> AdminCall(Func<Task<object?>> call)
+{
+    try
+    {
+        return Results.Ok(await call());
+    }
+    catch (Photon.AdminException ex)
+    {
+        return Results.BadRequest(new { message = ex.Message });
+    }
+}
+
+// query-string values other than q are exact-match column filters, e.g. ?ViewId=12
+static IEnumerable<KeyValuePair<string, string>> AdminFilters(HttpRequest request) =>
+    request.Query.Where(q => !string.Equals(q.Key, "q", StringComparison.OrdinalIgnoreCase))
+        .Select(q => new KeyValuePair<string, string>(q.Key, q.Value.ToString()));
+
+admin.MapGet("/Tables", () => AdminCall(async () => await adminRepository.GetTables()));
+
+admin.MapGet("/Rows/{table},{page},{nRows}", (string table, int page, int nRows, string? q, HttpRequest request) =>
+    AdminCall(async () => await adminRepository.GetRows(table, page, nRows, q, AdminFilters(request))));
+
+admin.MapGet("/Options/{table}", (string table, string? q) =>
+    AdminCall(async () => await adminRepository.GetOptions(table, q)));
+
+admin.MapGet("/NextKey/{table}", (string table, HttpRequest request) =>
+    AdminCall(async () => await adminRepository.NextKey(table, AdminFilters(request))));
+
+admin.MapPost("/Save/{table}", (string table, Photon.AdminSaveRequest body, ClaimsPrincipal user) =>
+    AdminCall(async () =>
+    {
+        var key = await adminRepository.Save(table, body, user.Identity?.Name ?? "");
+        quark.ClearMetadataCache();
+        return key;
+    }));
+
+admin.MapPost("/Delete/{table}", (string table, Dictionary<string, System.Text.Json.JsonElement> key, ClaimsPrincipal user) =>
+    AdminCall(async () =>
+    {
+        await adminRepository.Delete(table, key, user.Identity?.Name ?? "");
+        quark.ClearMetadataCache();
+        return null;
+    }));
 
 app.Run();

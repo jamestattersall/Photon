@@ -44,6 +44,8 @@ public partial class Proton2Context : DbContext
 
     public virtual DbSet<MenuItem> MenuItems { get; set; }
 
+    public virtual DbSet<QuarkProcedure> QuarkProcedures { get; set; }
+
     public virtual DbSet<Table> Tables { get; set; }
 
     public virtual DbSet<UserStarter> UserStarters { get; set; }

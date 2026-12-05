@@ -60,6 +60,7 @@ namespace ProtonImport.Utilities
             Console.WriteLine("[6] Log files directory: " + apsettings.PathToLogs);
             Console.WriteLine("[7] Items to exclude (leave blank to include all): " + string.Join(',',apsettings.ExcludeItems.ConvertAll(o => o.ToString()).ToArray()));
             Console.WriteLine("[8] Only these entities (leave blank for all): " + string.Join(',', apsettings.OnlyTheseEntities.ConvertAll(o => o.ToString()).ToArray()));
+            Console.WriteLine("[14] Quark source files (prog.###) directory: " + apsettings.PathToQuarkFolder);
             
             if (apsettings.TestPathToProton())
             {
@@ -72,14 +73,15 @@ namespace ProtonImport.Utilities
                     Console.WriteLine("[11] Load/update entity data...");
                     Console.WriteLine("[12] Reload indexes and entities...");
                     Console.WriteLine("[13] Reload indexes only...");
-                    capt = "Enter number 0-13;";
+                    Console.WriteLine("[15] Import Quark procedures...");
+                    capt = "Enter number 0-15;";
                 }
                 else
                 {
-                    capt = "Enter number 0-9;";
+                    capt = "Enter number 0-9 or 14;";
                 }
             }
-            else capt = "Enter number 0-8;";
+            else capt = "Enter number 0-8 or 14;";
             Console.WriteLine("[0] Exit");
             
             int? opt = null;
@@ -166,6 +168,18 @@ namespace ProtonImport.Utilities
                     }
                     break;
                 case 14:
+                    ConfigurationManager.SetPathToQuark();
+                    break;
+
+                case 15:
+                    if (appsettings.IsValid())
+                    {
+                        QuarkLoader.LoadQuarkProcedures();
+                    }
+                    break;
+
+                case 99:
+                    // unlisted: show the connection string (was option 14)
                     Console.WriteLine(ConfigurationManager.AppSettings.SQLConnectionString());
                     break;
                 case 0:

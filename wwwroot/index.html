@@ -277,6 +277,17 @@
                         </text>
                     </g>
 
+                    <!--Quark type output: written over the view like a terminal, each segment on its own background-->
+                    <g v-if="typeOutput.segments.length > 0 || typeOutput.cleared" class="type-output">
+                        <rect v-if="typeOutput.cleared" class="type-bg" x="0" :y="1.6 * lineHeight"
+                              :width="80 * charWidth" :height="18.8 * lineHeight" />
+                        <g v-for="s in typeOutput.segments">
+                            <rect class="type-bg" :x="s.x * charWidth" :y="s.y * lineHeight - fontSize"
+                                  :width="s.text.length * charWidth" :height="lineHeight" />
+                            <text :class="s.bright ? 'type-bright' : 'value'" :x="s.x * charWidth" :y="s.y * lineHeight">{{s.text}}</text>
+                        </g>
+                    </g>
+
                     <!--transparent clickable areas-->
                     <g v-if="isConfig">
                         <rect v-for="a in view.viewAttributes" class="transparent clickable"
@@ -293,6 +304,15 @@
                         </g>
                     </g>
 
+
+                    <!--status line after a Quark run: message, report links, details (above the click areas)-->
+                    <g v-if="quarkStatus">
+                        <rect class="type-bg" x="0" :y="20 * lineHeight - fontSize" :width="80 * charWidth" :height="0.95 * lineHeight" />
+                        <text v-for="i in quarkStatusItems"
+                              :class="i.kind === 'message' ? 'caption' : 'input'"
+                              :x="i.x * charWidth" :y="20 * lineHeight"
+                              @click="quarkStatusClicked(i)">{{i.text}}</text>
+                    </g>
 
                     <!--Controls for manual input-->
                     <g v-if="isEditable && editingValue">
@@ -358,6 +378,15 @@
                     <text class="input" :x="54 * charWidth" :y="22.5 * lineHeight" @click="saveLongText">Save</text>
 
                 </g>
+                <g v-if="mainMode===4">
+                    <!--Quark procedure output (RUNT/RUNQ menu items)-->
+                    <foreignObject x="0" :y="1.5 * lineHeight" :width="80 * charWidth" :height="18 * lineHeight">
+                        <textarea readonly v-model="quarkOutput"
+                                  style="width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 2px solid #333; padding: 8px;">
+                        </textarea>
+                    </foreignObject>
+                    <text class="input" :x="41 * charWidth" :y="22.5 * lineHeight" @click="mainMode=1">Close</text>
+                </g>
                 <!-- graph area -->
                 <g v-show="mainMode==2">
                     <svg x="0" :y="1.5 * lineHeight" :width="80 * charWidth" :height="19 * lineHeight"
@@ -418,6 +447,8 @@
 
                 <text class="input" :x="33 * charWidth" :y="21.5 * lineHeight"
                       @click="logout">Logout</text>
+                <text v-if="isAdmin" class="input" :x="25 * charWidth" :y="23.5 * lineHeight"
+                      @click="window.open('admin.html', '_blank')">Admin</text>
                 <text :class="[!isAdvanced? 'caption clickable': 'input']"
                       :x="33 * charWidth" :y="22.5 * lineHeight"
                       @click="goHome">Home</text>
@@ -581,6 +612,19 @@
 
         text.caption {
             fill: yellow;
+        }
+
+        g.type-output text {
+            white-space: pre;
+        }
+
+        rect.type-bg {
+            fill: midnightblue;
+        }
+
+        text.type-bright {
+            fill: white;
+            font-weight: bold;
         }
 
         [contenteditable] {

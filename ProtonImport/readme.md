@@ -61,6 +61,35 @@ Ideally, the primary key should be (EntityId BIGINT, AttributeId SMALLINT) only,
 |passwd.dbs                 |UserStarters|
 |Index.dbs                  |Indexes|
 |IndexDef.dbs, Keydef.dbs   |IndexTypes|
+|(Quark source files)       |QuarkProcedures|
+
+**MenuItems** (one row per item of a Proton menu, from menu.dbs)
+|Column       |Type          |Description|
+|-------------|--------------|-----------|
+|MenuId, Seq  |smallint, tinyint|Key: the menu and the 0-based position of the item in it|
+|Name         |varchar(255)  |Item title|
+|Flags        |tinyint       |Item flags (bit 32 = item is for editing)|
+|Priv1        |tinyint       |Privilege needed for the item: Proton shows it only if Priv1 <= UserStarters.Priv|
+|Priv2        |tinyint       |Second privilege byte|
+|Function     |varchar(255)  |Proton function code, e.g. SCRN, CHGE, RUNT, RUNQ|
+|Parameter1-4 |smallint      |Function parameters (e.g. view Id, or the Quark procedure Id and its words p1-p4)|
+|StartMenuId  |smallint      |Menu to start from|
+|NextMenuId   |smallint      |Menu to go to next|
+
+**UserStarters** (one row per Proton password, from passwd.dbs)
+|Column       |Type          |Description|
+|-------------|--------------|-----------|
+|Id           |smallint      |Key|
+|UserCode     |varchar(255)  |Password, XOR-31 obfuscated as in Proton|
+|UserName     |varchar(255)  |User name|
+|FunctionId   |smallint      |Start function (e.g. 1 = menu)|
+|Parameter    |smallint      |Function parameter (e.g. start menu Id)|
+|Priv         |smallint      |User's privilege level (formerly Privilege), compared with MenuItems.Priv1|
+|EntityTypeId |smallint      |Start entity type|
+|IdLineViewId |smallint      |View used as the entity's ID line|
+|IndexTypeId  |smallint      |Default index type for patient search|
+
+**QuarkProcedures** (`Id` int, `Source` varchar(max)): Quark procedure source, loaded by menu options 14/15. `Schema.sql` adds it to databases created before it existed.
 
 In order to facilitate querying the EAV database the following table-valued functions are provided:
 GetViewValues(@entityId INT, @viewId INT @page)

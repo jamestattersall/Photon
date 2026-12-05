@@ -5,6 +5,8 @@
        public string? Message { get; set; }
        public bool IsAuthenticated { get; set; }
        public UserStarter? UserStarter { get; set; }
+       /// <summary>The user holds one of AuthSettings:AdminRoles, so may use the admin page.</summary>
+       public bool IsAdmin { get; set; }
     }
 
     public class InitialResponse

@@ -101,7 +101,7 @@ namespace ProtonImport.Proton
                             UserCode = passwd.EncryptedPassword,
                             UserName = passwd.UserName,
                             FunctionId = passwd.FunctionId,
-                            Privilege = passwd.Privilege,
+                            Priv = passwd.Privilege,
                             Parameter = passwd.FunctionParameter,
                             EntityTypeId = passwd.EntityTypeId,
                             IdLineViewId = passwd.IdLineScreenId,
@@ -349,14 +349,16 @@ namespace ProtonImport.Proton
                                 MenuId = i,
                                 Seq = c,
                                 Name = menu.ItemName,
+                                Flags = menu.Flags,
+                                Priv1 = menu.Priv1,
+                                Priv2 = menu.Priv2,
                                 Function = menu.Function,
                                 NextMenuId = menu.NextMenuId,
                                 StartMenuId = menu.StartMenuId,
                                 Parameter1 = menu.Parameter1,
                                 Parameter2 = menu.Parameter2,
                                 Parameter3 = menu.Parameter3,
-                                Parameter4 = menu.Parameter4,
-                                Priv1 = menu.Priv1
+                                Parameter4 = menu.Parameter4
                             });
                         }
                         c++; 

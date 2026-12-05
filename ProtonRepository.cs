@@ -228,13 +228,13 @@ ORDER BY d.Value",
 
         using var multi = await cn.QueryMultipleAsync(@"
 SELECT Id, Name FROM Menus WHERE Id=@Id
-SELECT Seq, Name, Priv1 , [Function], Parameter1, NextMenuId, StartMenuId
+SELECT Seq, Name, Priv1 , [Function], Parameter1, Parameter2, Parameter3, Parameter4, NextMenuId, StartMenuId
 FROM MenuItems 
 WHERE MenuId=@Id
 AND Seq < 9
 AND LEN([Name]) > 0
 AND (
-[Function] IN('SCRN', 'CHGE', '1', '2', '3', '5', '6') 
+[Function] IN('SCRN', 'CHGE', '1', '2', '3', '5', '6', 'RUNT', 'RUNQ')
 OR NextMenuId <> 0 
 OR StartMenuId <> 0)",
         new { Id = menuId, MenuId = menuId });

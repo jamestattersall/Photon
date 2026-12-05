@@ -131,6 +131,39 @@ namespace ProtonImport.Utilities
             Questioner.EditSettings();
         }
 
+        public static void SetPathToQuark()
+        {
+            int trycount = 0;
+            while (trycount < 4)
+            {
+                string? path = Questioner.GetStringResponse("Enter Quark source files (prog.###) directory path:", AppSettings.PathToQuarkFolder);
+                if (string.IsNullOrEmpty(path))
+                {
+                    var toExit = Questioner.GetBoolResponse("Continue without saving?", false);
+                    if (toExit)
+                    {
+                        trycount = 10;
+                    }
+                }
+                else if (!Directory.Exists(path))
+                {
+                    Log.Error("Directory not found");
+                }
+                else if (ProtonToSql.QuarkLoader.FindProcedureFiles(path).Count == 0)
+                {
+                    Log.Error("Directory does not contain any prog.### or prog#.### files.");
+                }
+                else
+                {
+                    AppSettings.PathToQuarkFolder = path;
+                    SaveSettings();
+                    trycount = 10;
+                }
+                trycount++;
+            }
+            Questioner.EditSettings();
+        }
+
         public static void SetExcludeItems()
         {
             string? res = Questioner.GetStringResponse("Enter items to ignore: ", string.Join(',', AppSettings.ExcludeItems.ConvertAll(o => o.ToString()).ToArray()));
@@ -324,6 +357,7 @@ namespace ProtonImport.Utilities
         public  bool DBIsIntegrated { get; set; } = false;
         public string PathToProtonFolder { get; set; } = string.Empty;
         public string PathToLogs { get; set; } = string.Empty;
+        public string PathToQuarkFolder { get; set; } = string.Empty;
         public List<int> ExcludeItems { get; set; } = [];
         public List<int> OnlyTheseEntities { get; set; } = [];
         public bool NoLoad { get; set; } = false;

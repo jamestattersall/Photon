@@ -17,9 +17,13 @@ namespace ProtonImport.DataContext
         [Column(TypeName = "varchar(255)")]
         public required string Name { get; set; }
 
+        public byte Flags { get; set; }
+        // privilege level required for the menu item (read by Photon's GetMenu)
+        public byte Priv1 { get; set; }
+        public byte Priv2 { get; set; }
+
         [Column(TypeName = "varchar(255)")]
         public string? Function { get; set; }
-
         public short NextMenuId { get; set; }
         public short StartMenuId { get; set; }
         public short Parameter1 { get; set; }
@@ -27,8 +31,6 @@ namespace ProtonImport.DataContext
         public short Parameter3 { get; set; }
         public short Parameter4 { get; set; }
 
-        // privilege level required for the menu item (read by Photon's GetMenu)
-        public byte Priv1 { get; set; }
 
         public virtual Menu? Menu { get; set; }
 

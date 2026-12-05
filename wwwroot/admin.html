@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Photon admin</title>
+    <link href="bootstrap.min.css" rel="stylesheet">
+    <link rel="icon" type="image/x-icon" href="favicon.ico" />
+    <script type="module" src="admin.js"></script>
+    <style>
+        body {
+            background: #f4f5f8;
+        }
+
+        [v-cloak] {
+            display: none;
+        }
+
+        .sidebar .list-group-item {
+            cursor: pointer;
+        }
+
+        .rows tbody tr {
+            cursor: pointer;
+        }
+
+        .rows td {
+            max-width: 22rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .help {
+            font-size: .8rem;
+            color: #6c757d;
+        }
+
+        .link-label {
+            font-size: .85rem;
+            color: #0d6efd;
+            cursor: pointer;
+        }
+
+            .link-label.missing {
+                color: #dc3545;
+                cursor: default;
+            }
+
+        .breadcrumb-item a {
+            cursor: pointer;
+        }
+
+        .child-rows {
+            max-height: 22rem;
+            overflow: auto;
+        }
+        /* view layout preview: a character grid like Proton's 80x20 screen area */
+        .screen {
+            position: relative;
+            background: midnightblue;
+            color: white;
+            font-family: Fira Code, Consolas, monospace;
+            font-size: 13px;
+            width: calc(80ch + 1rem);
+            height: calc(20 * 1.5em + 1rem);
+            line-height: 1.5em;
+            padding: .5rem;
+            overflow: auto;
+            border-radius: .25rem;
+        }
+
+            .screen .item {
+                position: absolute;
+                white-space: pre;
+                cursor: pointer;
+            }
+
+            .screen .caption {
+                color: #e0e0e0;
+            }
+
+            .screen .attribute {
+                background: #3b4fa0;
+                outline: 1px solid #8fa2ff;
+            }
+
+            .screen .repeat {
+                background: #2a3770;
+            }
+
+            .screen .item:hover {
+                outline: 2px solid gold;
+                z-index: 1;
+            }
+    </style>
+</head>
+
+<body v-scope="admin" v-cloak>
+    <nav class="navbar navbar-dark bg-dark px-3">
+        <span class="navbar-brand mb-0 h1">Photon admin</span>
+        <a class="btn btn-sm btn-outline-light" href="./">Back to Photon</a>
+    </nav>
+
+    <div v-if="status === 'loading'" class="container py-5 text-muted">Loading…</div>
+
+    <div v-if="status === 'denied'" class="container py-5">
+        <div class="alert alert-warning">
+            You need to be logged in to Photon as a user in one of the admin roles
+            (<code>AuthSettings:AdminRoles</code>) to use this page.
+            <a href="./">Log in to Photon</a>, then use its <b>Admin</b> link.
+        </div>
+    </div>
+
+    <div v-if="status === 'error'" class="container py-5">
+        <div class="alert alert-danger">{{ message }}</div>
+    </div>
+   
+    <div v-if="status === 'ready'" class="container-fluid py-3">
+
+        <div class="alert alert-info py-2 small">
+            Changes are written to the database straight away. ProtonImport's <i>load/update metadata</i>
+            re-syncs these tables from Proton, so it overwrites edits made here and deletes rows that aren't in Proton.
+        </div>
+        <div class="row">
+            {{listed.length}}
+            <div class="col-md-2 sidebar mb-3">
+                <div class="list-group">
+                    <a v-for="t in listed" :key="t.name" class="list-group-item list-group-item-action"
+                       :class="{ active: table && table.name === t.name }" @click="openTable(t)">{{ t.title }}</a>
+                </div>
+            </div>
+
+            <div class="col-md-10">
+                <!-- list of rows -->
+                <div v-if="!editor && table">
+                    <div class="d-flex align-items-center gap-2 mb-2">
+                        <h4 class="mb-0 me-auto">{{ table.title }}</h4>
+                        <input class="form-control form-control-sm" style="max-width: 18rem" placeholder="Search by Id or name"
+                               v-model="list.search" @input="searchChanged">
+                        <button v-if="!table.readOnly" class="btn btn-sm btn-primary text-nowrap" @click="create(table)">New {{ table.singular.toLowerCase() }}</button>
+                    </div>
+                    <div v-if="flash" class="alert alert-success py-1">{{ flash }}</div>
+                    <div v-if="message" class="alert alert-danger py-1">{{ message }}</div>
+                    <div class="table-responsive bg-white border rounded">
+                        <table class="table table-sm table-hover rows mb-0">
+                            <thead class="table-light">
+                                <tr><th v-for="c in gridColumns(table)">{{ c.name }}</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="row in list.rows" @click="edit(table, row)">
+                                    <td v-for="c in gridColumns(table)" :title="cell(row, c)">{{ cell(row, c) }}</td>
+                                </tr>
+                                <tr v-if="!list.loading && list.rows.length === 0"><td class="text-muted">Nothing found</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="d-flex align-items-center gap-2 mt-2 small">
+                        <button class="btn btn-sm btn-outline-secondary" :disabled="list.page === 0" @click="goPage(-1)">Previous</button>
+                        <span>Page {{ list.page + 1 }} of {{ nPages }} ({{ list.total }} rows)</span>
+                        <button class="btn btn-sm btn-outline-secondary" :disabled="list.page + 1 >= nPages" @click="goPage(1)">Next</button>
+                        <span v-if="list.loading" class="text-muted">Loading…</span>
+                    </div>
+                </div>
+
+                <!-- editor for the row on top of the stack -->
+                <div v-if="editor">
+
+                    <nav>
+                        <ol class="breadcrumb">
+                            <li class="breadcrumb-item"><a @click="closeAll()">{{ table.title }}</a></li>
+                            <li v-for="(e, i) in stack" class="breadcrumb-item" :class="{ active: i === stack.length - 1 }">
+                                <a v-if="i < stack.length - 1" @click="backTo(i)">{{ rowTitle(e.table, e.values) }}</a>
+                                <span v-else>{{ e.isNew ? 'New ' + e.table.singular.toLowerCase() : rowTitle(e.table, e.values) }}</span>
+                            </li>
+                        </ol>
+                    </nav>
+
+                    <div class="card mb-3">
+                        <div class="card-body">
+                            <form @submit.prevent="save(editor)">
+                                <div class="row g-3">
+                                    <div v-for="c in editor.table.columns" class="col-md-4 col-lg-3">
+                                        <label class="form-label mb-1 small fw-semibold">
+                                            {{ c.name }}<span v-if="c.isKey" class="text-muted"> (key)</span>
+                                        </label>
+                                        <input class="form-control form-control-sm"
+                                               v-model="editor.values[c.name]"
+                                               :inputmode="inputMode(c)"
+                                               :maxlength="c.maxLength > 0 ? c.maxLength : null"
+                                               :list="c.link || editor.table.choices[c.name] ? 'dl-' + optionsKey(editor, c) : null"
+                                               :disabled="editor.table.readOnly"
+                                               :placeholder="c.nullable ? '(blank)' : ''"
+                                               @input="c.link && linkInput(editor, c)"
+                                               @change="c.link && resolveLabel(editor, c)">
+                                        <datalist v-if="c.link" :id="'dl-' + optionsKey(editor, c)">
+                                            <option v-for="o in options[optionsKey(editor, c)] || []" :value="o.id">{{ o.label }}</option>
+                                        </datalist>
+                                        <datalist v-if="editor.table.choices[c.name]" :id="'dl-' + optionsKey(editor, c)">
+                                            <option v-for="o in editor.table.choices[c.name]" :value="o"></option>
+                                        </datalist>
+                                        <div v-if="c.link && editor.labels[c.name]" class="link-label"
+                                             :class="{ missing: editor.labels[c.name] === '(not found)' }"
+                                             @click="openLink(editor, c)" title="Open">{{ editor.labels[c.name] }}</div>
+                                        <div v-if="editor.table.help[c.name]" class="help">{{ editor.table.help[c.name] }}</div>
+                                    </div>
+                                </div>
+
+                                <div v-if="editor.error" class="alert alert-danger py-2 mt-3 mb-0">{{ editor.error }}</div>
+                                <div v-if="flash && !editor.error" class="alert alert-success py-2 mt-3 mb-0">{{ flash }}</div>
+
+                                <div class="d-flex gap-2 mt-3">
+                                    <button v-if="!editor.table.readOnly" type="submit" class="btn btn-primary btn-sm" :disabled="editor.busy">
+                                        {{ editor.isNew ? 'Create' : 'Save' }}
+                                    </button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" @click="back()">
+                                        {{ editor.isNew ? 'Cancel' : 'Close' }}
+                                    </button>
+                                    <button v-if="!editor.isNew && !editor.table.readOnly" type="button" class="btn btn-outline-danger btn-sm ms-auto"
+                                            :disabled="editor.busy" @click="remove(editor)">
+                                        Delete
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- view layout preview -->
+                    <div v-if="preview(editor)" class="card mb-3">
+                        <div class="card-header py-1 small fw-semibold">Layout (click an item to edit it)</div>
+                        <div class="card-body">
+                            <div class="screen">
+                                <span v-for="it in preview(editor)" class="item" :class="it.kind" :title="it.title"
+                                      :style="{ left: `calc(${it.x}ch + .5rem)`, top: `calc(${it.y} * 1.5em + .5rem)` }"
+                                      @click="edit(it.spec, it.row)">{{ it.kind === 'caption' ? it.text : ' '.repeat(it.len) }}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- child rows: a view's attributes and captions, a menu's items, a lookup type's lookups, ... -->
+                    <div v-for="ch in editor.children" class="card mb-3">
+                        <div class="card-header py-1 d-flex align-items-center">
+                            <span class="small fw-semibold me-auto">{{ ch.title }} ({{ ch.total }})</span>
+                            <button v-if="ch.spec && !ch.spec.readOnly" class="btn btn-sm btn-outline-primary py-0" @click="addChild(editor, ch)">Add</button>
+                        </div>
+                        <div v-if="ch.spec" class="child-rows">
+                            <table class="table table-sm table-hover rows mb-0">
+                                <thead class="table-light">
+                                    <tr><th v-for="c in gridColumns(ch.spec, ch.column)">{{ c.name }}</th></tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="row in ch.rows" @click="edit(ch.spec, row)">
+                                        <td v-for="c in gridColumns(ch.spec, ch.column)" :title="cell(row, c)">{{ cell(row, c) }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                            <div v-if="ch.total > ch.rows.length" class="small text-muted p-2">Showing the first {{ ch.rows.length }}.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

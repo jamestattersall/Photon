@@ -1,0 +1,277 @@
+import { createApp, reactive } from './petite-vue.js?module'
+
+// Admin page: create, edit and delete Proton metadata through the /Admin endpoints (AdminRepository.cs).
+// Relative URLs, so the page works under an IIS sub-application (see main.js).
+const BASE_URL = new URL('.', window.location.href).href
+const PAGE_SIZE = 25
+const CHILD_ROWS = 500
+// child rows the server deletes with their parent (AdminRepository Cascade)
+const CASCADES = { Views: 'Its attributes and captions are deleted too.', Menus: 'Its items are deleted too.' }
+
+async function api(url, body) {
+    const response = await fetch(BASE_URL + url, body === undefined
+        ? { method: 'GET', credentials: 'include', headers: { 'Accept': 'application/json' } }
+        : {
+            method: 'POST', credentials: 'include', body: JSON.stringify(body),
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' }
+        })
+    if (response.status === 401 || response.status === 403) {
+        admin.status = 'denied'
+        throw new Error('Not authorised')
+    }
+    const text = await response.text()
+    const data = text ? JSON.parse(text) : null
+    if (!response.ok) throw new Error(data?.message ?? data?.detail ?? `Request failed (${response.status})`)
+    return data
+}
+
+const query = params => {
+    const s = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') s.append(k, v)
+    const q = s.toString()
+    return q ? '?' + q : ''
+}
+
+const toText = v => v === null || v === undefined ? '' : String(v)
+
+let searchTimer = null
+let optionTimers = {}
+
+const admin = reactive({
+    status: 'loading',   // loading | denied | ready
+    message: '',
+    tables: [],
+    table: null,         // table spec shown in the list
+    list: { rows: [], total: 0, page: 0, search: '', loading: false },
+    stack: [],           // editors: the last one is shown; earlier ones are the breadcrumb
+    options: {},         // datalist options, by column key
+    flash: '',
+
+    get listed() { return this.tables.filter(t => t.listed) },
+    get editor() { return this.stack.length ? this.stack[this.stack.length - 1] : null },
+    get nPages() { return Math.max(1, Math.ceil(this.list.total / PAGE_SIZE)) },
+
+    spec(name) { return this.tables.find(t => t.name.toLowerCase() === name.toLowerCase()) },
+
+    async init() {
+        try {
+            this.tables = await api('Admin/Tables')
+            this.status = 'ready'
+            const first = (location.hash.slice(1) && this.spec(location.hash.slice(1))) || this.listed[0]
+            if (first) this.openTable(first)
+        } catch (e) {
+            console.log(e.message)
+            if (this.status !== 'denied') { this.status = 'error'; this.message = e.message }
+        }
+    },
+
+    // ---- list ----
+    openTable(t) {
+        this.table = t
+        this.stack = []
+        this.list = { rows: [], total: 0, page: 0, search: '', loading: false }
+        history.replaceState(null, '', '#' + t.name)
+        this.loadList()
+    },
+    async loadList() {
+        this.list.loading = true
+        try {
+            const page = await api(`Admin/Rows/${this.table.name},${this.list.page},${PAGE_SIZE}` + query({ q: this.list.search }))
+            this.list.rows = page.rows
+            this.list.total = page.total
+        } catch (e) {
+            this.message = e.message
+            console.log(e.message)
+        }
+        this.list.loading = false
+    },
+    searchChanged() {
+        clearTimeout(searchTimer)
+        searchTimer = setTimeout(() => { this.list.page = 0; this.loadList() }, 300)
+    },
+    goPage(delta) {
+        const p = this.list.page + delta
+        if (p < 0 || p >= this.nPages) return
+        this.list.page = p
+        this.loadList()
+    },
+
+    // columns shown in a grid: all but the parent link (for a child grid) and long text
+    gridColumns(t, hide) {
+        return t.columns.filter(c => c.name !== hide && !(c.isText && (c.maxLength ?? -1) < 0))
+    },
+    cell(row, c) {
+        const v = toText(row[c.name])
+        const label = row[c.name + '__label']
+        return label ? `${v} ${label}` : v
+    },
+    rowTitle(t, row) {
+        const key = t.key.map(k => row[k]).join('/')
+        const label = t.label ? toText(row[t.label]) : ''
+        return `${t.singular} ${key}${label ? ': ' + label : ''}`
+    },
+
+    // ---- editors ----
+    async edit(t, row) {
+        const values = {}
+        const labels = {}
+        for (const c of t.columns) {
+            values[c.name] = toText(row[c.name])
+            if (row[c.name + '__label'] !== undefined) labels[c.name] = row[c.name + '__label']
+        }
+        const key = Object.fromEntries(t.key.map(k => [k, row[k]]))
+        const ed = reactive({ table: t, isNew: false, key, values, labels, extras: row, error: '', busy: false, children: [] })
+        this.stack.push(ed)
+        this.flash = ''
+        this.loadChildren(ed)
+    },
+    async create(t, preset = {}) {
+        const values = {}
+        for (const c of t.columns) values[c.name] = toText(preset[c.name])
+        const ed = reactive({ table: t, isNew: true, key: null, values, labels: {}, extras: {}, error: '', busy: false, children: [] })
+        this.stack.push(ed)
+        this.flash = ''
+        try {
+            // a free key: next Id, or next Seq within the parent
+            const parent = Object.fromEntries(t.key.slice(0, -1).map(k => [k, values[k]]))
+            const key = await api(`Admin/NextKey/${t.name}` + query(parent))
+            for (const [k, v] of Object.entries(key)) ed.values[k] = toText(v)
+        } catch (e) {
+            ed.error = e.message
+            console.log(e.message)
+        }
+        for (const c of t.columns) if (c.link && ed.values[c.name]) this.resolveLabel(ed, c)
+    },
+    async loadChildren(ed) {
+        if (ed.isNew || ed.table.key.length !== 1) { ed.children = []; return }
+        const id = ed.key[ed.table.key[0]]
+        ed.children = ed.table.children.map(ch => ({ ...ch, spec: this.spec(ch.table), rows: [], total: 0 }))
+        await Promise.all(ed.children.map(async ch => {
+            if (!ch.spec) return
+            try {
+                const page = await api(`Admin/Rows/${ch.table},0,${CHILD_ROWS}` + query({ [ch.column]: id }))
+                ch.rows = page.rows
+                ch.total = page.total
+            } catch (e) {
+                ed.error = e.message
+                console.log(e.message)
+            }
+        }))
+    },
+    addChild(ed, ch) {
+        this.create(ch.spec, { [ch.column]: ed.key[ed.table.key[0]] })
+    },
+    back(n = 1) {
+        this.stack.splice(this.stack.length - n, n)
+        this.flash = ''
+        if (this.editor) this.refreshEditor(this.editor)
+        else this.loadList()
+    },
+    backTo(i) { this.back(this.stack.length - 1 - i) },
+    closeAll() { this.back(this.stack.length) },
+
+    // re-read an editor's row (after a child changed) and its children
+    async refreshEditor(ed) {
+        if (ed.isNew) return
+        try {
+            const page = await api(`Admin/Rows/${ed.table.name},0,1` + query(ed.key))
+            const row = page.rows[0]
+            if (row) {
+                for (const c of ed.table.columns) ed.values[c.name] = toText(row[c.name])
+                for (const c of ed.table.columns) if (row[c.name + '__label'] !== undefined) ed.labels[c.name] = row[c.name + '__label']
+                ed.extras = row
+            }
+        } catch (e) {
+            ed.error = e.message
+            console.log(e.message)
+        }
+        this.loadChildren(ed)
+    },
+
+    async save(ed) {
+        ed.error = ''
+        ed.busy = true
+        try {
+            const key = await api(`Admin/Save/${ed.table.name}`, { key: ed.key, row: ed.values })
+            const wasNew = ed.isNew
+            ed.key = key
+            ed.isNew = false
+            this.flash = wasNew ? `${ed.table.singular} created.` : 'Saved.'
+            await this.refreshEditor(ed)
+        } catch (e) {
+            ed.error = e.message
+            console.log(e.message) }
+        ed.busy = false
+    },
+    async remove(ed) {
+        if (!confirm(`Delete ${this.rowTitle(ed.table, ed.values)}?` +
+            (CASCADES[ed.table.name] ? '\n\n' + CASCADES[ed.table.name] : ''))) return
+        ed.error = ''
+        ed.busy = true
+        try {
+            await api(`Admin/Delete/${ed.table.name}`, ed.key)
+            this.back()
+            this.flash = `${ed.table.singular} deleted.`
+        } catch (e) {
+            ed.error = e.message
+            console.log(e.message)
+}
+        ed.busy = false
+    },
+
+    // ---- link fields: a number with a datalist of matching names ----
+    optionsKey(ed, c) { return `${this.stack.indexOf(ed)}-${c.name}` },
+    linkInput(ed, c) {
+        const k = this.optionsKey(ed, c)
+        clearTimeout(optionTimers[k])
+        optionTimers[k] = setTimeout(async () => {
+            try { this.options[k] = await api(`Admin/Options/${c.link}` + query({ q: ed.values[c.name] })) } catch (e) {
+                console.log(e.message)
+            }
+            this.resolveLabel(ed, c)
+        }, 250)
+    },
+    async resolveLabel(ed, c) {
+        const v = ed.values[c.name].trim()
+        if (!/^-?\d+$/.test(v) || Number(v) <= 0) { ed.labels[c.name] = ''; return }
+        try {
+            const found = (await api(`Admin/Options/${c.link}` + query({ q: v }))).find(o => String(o.id) === v)
+            ed.labels[c.name] = found ? found.label : '(not found)'
+        } catch (e) {
+            console.log(e.message)
+        }
+    },
+    openLink(ed, c) {
+        const t = this.spec(c.link)
+        const v = ed.values[c.name]
+        if (!t || !v || Number(v) <= 0) return
+        api(`Admin/Rows/${t.name},0,1` + query({ [t.key[0]]: v }))
+            .then(page => page.rows[0] && this.edit(t, page.rows[0]))
+            .catch(e => {
+                ed.error = e.message
+                console.log(e.message)
+            })
+    },
+    inputMode(c) { return c.isText ? 'text' : (c.sqlType === 'real' || c.sqlType === 'float' ? 'decimal' : 'numeric') },
+
+    // ---- view layout preview (Views editor) ----
+    preview(ed) {
+        if (ed.table.name !== 'Views') return null
+        const atts = ed.children.find(c => c.table === 'ViewAttributes')
+        const caps = ed.children.find(c => c.table === 'ViewCaptions')
+        if (!atts || !caps) return null
+        const nRows = Math.max(1, Number(ed.values.NRows) || 1)
+        const items = []
+        for (const r of caps.rows) items.push({ kind: 'caption', x: r.X, y: r.Y, text: toText(r.Caption), title: `Caption ${r.Seq}`, spec: caps.spec, row: r })
+        for (const r of atts.rows) {
+            const len = Math.max(1, Number(r.DisplayLength) || toText(r.AttributeId__label).length || 4)
+            for (let i = 0; i < Math.max(1, Math.min(nRows, 20 - r.Y)); i++) {
+                items.push({ kind: i ? 'repeat' : 'attribute', x: r.X, y: r.Y + i, len, title: `${r.AttributeId} ${toText(r.AttributeId__label)} (seq ${r.Seq}, ${r.X},${r.Y})`, spec: atts.spec, row: r })
+            }
+        }
+        return items
+    },
+})
+
+createApp({ admin }).mount()
+admin.init()

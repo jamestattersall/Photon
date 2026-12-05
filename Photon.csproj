@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
-    <DefaultItemExcludes>$(DefaultItemExcludes);ProtonImport/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);ProtonImport/**;Quark/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -44,6 +44,10 @@
 
   <ItemGroup>
     <Folder Include="Logs\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="Quark\Quark.csproj" />
   </ItemGroup>
 
 </Project>
