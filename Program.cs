@@ -59,7 +59,9 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("Admin", policy => policy
         .AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
         .RequireRole(AdminRole)));
-builder.Services.AddAuthentication(NegotiateDefaults.AuthenticationScheme).AddNegotiate();
+// No scheme argument: AddAuthentication(scheme) would replace the cookie as the default scheme,
+// and the data endpoints' RequireAuthorization() would then authenticate with Negotiate.
+builder.Services.AddAuthentication().AddNegotiate();
 
 builder.Host.UseSerilog((context, configuration) =>
     configuration.ReadFrom.Configuration(context.Configuration));
@@ -166,6 +168,13 @@ app.MapGet("/user", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authent
 
 app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.AuthenticationScheme)] async (LoginRequest request, HttpContext httpContext, IConfiguration config) =>
 {
+    // Diagnostic: who the Negotiate (or IIS Windows) handshake says the caller is. A service/gMSA
+    // account here means IIS served the request anonymously or a proxy authenticated as itself.
+    Log.Information("Login request authenticated as {Name} (type {AuthType}, X-Forwarded-For {Forwarded})",
+        httpContext.User.Identity?.Name,
+        httpContext.User.Identity?.AuthenticationType,
+        httpContext.Request.Headers["X-Forwarded-For"].ToString());
+
     var resp = new LoginResponse();
     ClaimsPrincipal princ ;
     var allowedRoles = new HashSet<string>(config.GetSection("AuthSettings:AllowedRoles").Get<string[]>() ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
