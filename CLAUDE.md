@@ -36,13 +36,20 @@ dotnet run --project Photon.csproj --launch-profile https   # https://localhost:
 **Auth flow (two layers):**
 1. `GET /user` and `POST /login` require Negotiate (Windows auth). If `AuthSettings:RequireNetworkLogin` is true, `/login` additionally validates a typed network username/password against AD (there is no default domain: the user types `DOMAIN\user` or `user@domain.fqdn`); otherwise it uses the Negotiate identity.
 2. The user must hold one of `AuthSettings:AllowedRoles`, **and** supply a Proton password matching a `UserStarters` row (which supplies their start menu/entity type/privileges).
-3. On success a `WinAuthSession` HTTP-only cookie (sliding expiry) is issued; all data endpoints `RequireAuthorization()` against the cookie scheme and return 401/403 rather than redirecting.
+3. On success a `WinAuthSession` HTTP-only cookie (sliding expiry) is issued; all data endpoints `RequireAuthorization()` against the cookie scheme and return 401/403 rather than redirecting. The cookie must stay the default scheme: register Negotiate with `AddAuthentication().AddNegotiate()`, not `AddAuthentication(NegotiateDefaults.AuthenticationScheme)`, which would make the data endpoints authenticate with Negotiate instead. `/login` logs the Negotiate identity, auth type and `X-Forwarded-For`, to diagnose a service account turning up instead of the browser's user.
 
 **Frontend (`wwwroot/`, no build step):**
 - `index.html` + `main.js` use **petite-vue** (vendored, minified `petite-vue.js`) with a single `reactive` `app` object mounted on `<body v-scope="app">`; keyboard handling is the `keydown` method. `graphics.js` renders graphs of numeric dated values.
-- API calls go through `FetchWrapper` using `BASE_URL = new URL('.', window.location.href)`, so the app works when hosted under an IIS sub-application path — keep API URLs relative (no leading `/`).
+- API calls go through `FetchWrapper` using `BASE_URL = new URL('.', window.location.href)`, so the app works when hosted under an IIS sub-application path — keep API URLs relative (no leading `/`), and likewise the `src`/`href` links in the HTML. A middleware in `Program.cs` redirects the bare sub-application URL (`/Photon`) to `/Photon/`; without the slash the fallback would serve `index.html` and its relative links would resolve against the site root and 404.
 - Static files are served with no-cache headers and `MapFallbackToFile("index.html")`.
 
 ## Deployment notes (from readme)
 
 Runs standalone via Kestrel (`Photon.exe`) or under IIS. For IIS in-process hosting, publish without single-file. The app pool identity needs access to the MSSQL database.
+
+**IIS setup** (deployed as a sub-application with a gMSA app pool identity):
+- Enable **both** Anonymous and Windows Authentication on the site, in IIS Manager. Static files load anonymously; `/user` and `/login` (`[Authorize(Negotiate)]`) get a 401 challenge and the browser does the Windows handshake. With only Anonymous enabled, `/login` sees no browser user; with Anonymous disabled, the whole site needs Windows auth.
+- Don't put the authentication sections in a repo `web.config`: they are locked at server level by default (500.19 invalid configuration). Set them on the server instead. With no `web.config` in the repo, publish generates one with just the ASP.NET Core handler.
+- Kerberos: if the `HTTP/<host>` SPN is on the gMSA, set `useAppPoolCredentials="true"` on `windowsAuthentication` (Configuration Editor, or `appcmd ... /commit:apphost`); otherwise tickets fail (IIS log `401 1` with logon-denied win32 status) and Negotiate doesn't fall back to NTLM. Browsers only send Windows credentials silently to Intranet-zone sites.
+- Failed Windows auth is rejected by IIS before the app runs, so it leaves nothing in Photon's Serilog log: check the IIS log (`inetpub\logs\LogFiles\W3SVC<id>`, status/substatus/win32-status) or Failed Request Tracing.
+- `Integrated Security=True` connects to SQL as the app pool identity (the gMSA), not the logged-in user. It needs a login and user in the Proton database with `db_datareader`, `EXECUTE` on `dbo` (the `AttributeUse` procedure), and `db_datawriter` for the admin page and `BatchStaging`.
