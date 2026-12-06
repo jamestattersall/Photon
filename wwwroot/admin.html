@@ -47,6 +47,15 @@
                 cursor: default;
             }
 
+        .picker-results {
+            max-height: 16rem;
+            overflow: auto;
+        }
+
+            .picker-results a {
+                cursor: pointer;
+            }
+
         .breadcrumb-item a {
             cursor: pointer;
         }
@@ -183,6 +192,7 @@
                                         <label class="form-label mb-1 small fw-semibold">
                                             {{ c.name }}<span v-if="c.isKey" class="text-muted"> (key)</span>
                                         </label>
+                                        <div :class="{ 'input-group input-group-sm': c.link }">
                                         <input class="form-control form-control-sm"
                                                v-model="editor.values[c.name]"
                                                :inputmode="inputMode(c)"
@@ -192,8 +202,25 @@
                                                :placeholder="c.nullable ? '(blank)' : ''"
                                                @input="c.link && linkInput(editor, c)"
                                                @change="c.link && resolveLabel(editor, c)">
+                                        <button v-if="c.link && !editor.table.readOnly" type="button" class="btn btn-outline-secondary"
+                                                :class="{ active: editor.picker && editor.picker.column === c.name }"
+                                                :title="'Search ' + c.link + ' by name'" @click="openPicker(editor, c)">Find</button>
+                                        </div>
+                                        <!-- Find: search box and results; click one (or Enter for the first) to fill in its Id -->
+                                        <div v-if="editor.picker && editor.picker.column === c.name" class="picker border rounded bg-white mt-1 p-1">
+                                            <input class="form-control form-control-sm mb-1" :placeholder="c.link === 'Attributes' ? 'Search by name, comment or Id' : 'Search by name or Id'"
+                                                   v-model="editor.picker.q" @input="pickerSearch(editor)" @vue:mounted="$el.focus()"
+                                                   @keydown.enter.prevent="pickFirst(editor, c)" @keydown.escape.prevent="editor.picker = null">
+                                            <div class="picker-results list-group list-group-flush small">
+                                                <a v-for="o in editor.picker.results" class="list-group-item list-group-item-action py-1"
+                                                   @click="pick(editor, c, o)" :title="o.detail || null"><span class="text-muted">{{ o.id }}</span> {{ o.label }}<div v-if="o.detail" class="help text-truncate">{{ o.detail }}</div></a>
+                                            </div>
+                                            <div v-if="editor.picker.loading" class="small text-muted px-1">Searching…</div>
+                                            <div v-if="!editor.picker.loading && !editor.picker.error && editor.picker.results.length === 0" class="small text-muted px-1">Nothing found</div>
+                                            <div v-if="editor.picker.error" class="small text-danger px-1">{{ editor.picker.error }}</div>
+                                        </div>
                                         <datalist v-if="c.link" :id="'dl-' + optionsKey(editor, c)">
-                                            <option v-for="o in options[optionsKey(editor, c)] || []" :value="o.id">{{ o.label }}</option>
+                                            <option v-for="o in options[optionsKey(editor, c)] || []" :value="o.id">{{ o.detail ? o.label + ' - ' + o.detail : o.label }}</option>
                                         </datalist>
                                         <datalist v-if="editor.table.choices[c.name]" :id="'dl-' + optionsKey(editor, c)">
                                             <option v-for="o in editor.table.choices[c.name]" :value="o"></option>
@@ -201,6 +228,7 @@
                                         <div v-if="c.link && editor.labels[c.name]" class="link-label"
                                              :class="{ missing: editor.labels[c.name] === '(not found)' }"
                                              @click="openLink(editor, c)" title="Open">{{ editor.labels[c.name] }}</div>
+                                        <div v-if="c.link && editor.labels[c.name] && editor.details[c.name]" class="help">{{ editor.details[c.name] }}</div>
                                         <div v-if="editor.table.help[c.name]" class="help">{{ editor.table.help[c.name] }}</div>
                                     </div>
                                 </div>

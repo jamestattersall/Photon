@@ -87,7 +87,11 @@ public sealed class AdminRepository(string connectionString)
             Key = ["ViewId", "Seq"], Label = null,
             Links = new() { ["ViewId"] = "Views", ["AttributeId"] = "Attributes" },
             Help = new() { ["X"] = "Column (0-79)", ["Y"] = "Line (first row, for a tabular view)" },
-            Extras = new() { ["DisplayLength"] = "(SELECT a.DisplayLength FROM dbo.Attributes a WHERE a.Id = t.AttributeId)" },
+            Extras = new() {
+                ["DisplayLength"] = "(SELECT a.DisplayLength FROM dbo.Attributes a WHERE a.Id = t.AttributeId)",
+                ["Comment"] = "(SELECT a.Comment FROM dbo.Attributes a WHERE a.Id = t.AttributeId)",
+            },
+            GridExtras = ["Comment"],
         },
         new() {
             Name = "ViewCaptions", Title = "View captions", Singular = "View caption", Listed = false,
@@ -243,6 +247,9 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION", new { Names = Specs.Select(s => s.Name).
             var target = ByName[c.Link!];
             if (target.Label is null) continue;
             extra.Append($",\n (SELECT TOP 1 x.{Q(target.Label)} FROM dbo.{Q(target.Name)} x WHERE x.{Q(target.Key[0])} = t.{Q(c.Name)}) AS {Q(c.Name + "__label")}");
+            // the linked row's first search column (an attribute's Comment), shown under the field with the label
+            if (target.SearchColumns.Length > 0)
+                extra.Append($",\n (SELECT TOP 1 CAST(x.{Q(target.SearchColumns[0])} AS nvarchar(300)) FROM dbo.{Q(target.Name)} x WHERE x.{Q(target.Key[0])} = t.{Q(c.Name)}) AS {Q(c.Name + "__detail")}");
         }
         foreach (var (name, sql) in t.Extras) extra.Append($",\n {sql} AS {Q(name)}");
 
@@ -264,7 +271,11 @@ OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY;", p);
         return new AdminPage(total, rows);
     }
 
-    /// <summary>Id and label pairs for a picker: by Id when the search is a number, else label contains the search.</summary>
+    /// <summary>
+    /// Id and label pairs for a picker: by Id when the search is a number, else the label or one of the
+    /// table's text SearchColumns (an attribute's Comment, a lookup's Code) contains the search. Label
+    /// matches come first. Detail is the first text search column, so a match on it can be seen.
+    /// </summary>
     public async Task<IEnumerable<AdminOption>> GetOptions(string table, string? search, int nRows = 30)
     {
         var t = await Spec(table);
@@ -272,21 +283,24 @@ OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY;", p);
 
         var key = Q(t.Key[0]);
         var label = Q(t.Label);
+        var searchColumns = t.SearchColumns.Where(s => t.Column(s) is { IsText: true }).Select(Q).ToList();
+        var detail = searchColumns.Count > 0 ? $"CAST({searchColumns[0]} AS nvarchar(300))" : "CAST(NULL AS nvarchar(300))";
         search = search?.Trim() ?? "";
         using var cn = new SqlConnection(connectionString);
         if (long.TryParse(search, out var n))
         {
             return await cn.QueryAsync<AdminOption>($@"
-SELECT TOP (@nRows) CAST({key} AS bigint) Id, CAST({label} AS nvarchar(300)) Label
+SELECT TOP (@nRows) CAST({key} AS bigint) Id, CAST({label} AS nvarchar(300)) Label, {detail} Detail
 FROM dbo.{Q(t.Name)}
 WHERE {key} = @n OR CAST({key} AS varchar(20)) LIKE @prefix
 ORDER BY CASE WHEN {key} = @n THEN 0 ELSE 1 END, {key}", new { nRows, n, prefix = search + "%" });
         }
+        var where = string.Join(" OR ", new[] { label }.Concat(searchColumns).Select(c => $"{c} LIKE @q ESCAPE '\\'"));
         return await cn.QueryAsync<AdminOption>($@"
-SELECT TOP (@nRows) CAST({key} AS bigint) Id, CAST({label} AS nvarchar(300)) Label
+SELECT TOP (@nRows) CAST({key} AS bigint) Id, CAST({label} AS nvarchar(300)) Label, {detail} Detail
 FROM dbo.{Q(t.Name)}
-WHERE {label} LIKE @q ESCAPE '\'
-ORDER BY CASE WHEN {label} LIKE @prefix ESCAPE '\' THEN 0 ELSE 1 END, {label}",
+WHERE {where}
+ORDER BY CASE WHEN {label} LIKE @prefix ESCAPE '\' THEN 0 WHEN {label} LIKE @q ESCAPE '\' THEN 1 ELSE 2 END, {label}",
             new { nRows, q = "%" + EscapeLike(search) + "%", prefix = EscapeLike(search) + "%" });
     }
 
@@ -542,6 +556,8 @@ public sealed class AdminTable
     public AdminChild[] Children { get; init; } = [];
     /// <summary>Read-only computed columns added to each row: name → SQL expression over alias t (server constants only).</summary>
     [JsonIgnore] public Dictionary<string, string> Extras { get; init; } = [];
+    /// <summary>Extras also shown as (read-only) columns in the page's grids, after the table's own columns.</summary>
+    public string[] GridExtras { get; init; } = [];
     /// <summary>What stops a delete: description → SQL returning a row if this row (@Id) is in use.</summary>
     [JsonIgnore] public (string What, string Sql)[] References { get; init; } = [];
     /// <summary>Child rows deleted with this row, and re-pointed when its Id changes.</summary>
@@ -570,6 +586,8 @@ public sealed class AdminOption
 {
     public long Id { get; set; }
     public string? Label { get; set; }
+    /// <summary>The first of the table's search columns (an attribute's Comment), or null.</summary>
+    public string? Detail { get; set; }
 }
 
 public sealed record AdminSaveRequest(Dictionary<string, JsonElement>? Key, Dictionary<string, JsonElement> Row);

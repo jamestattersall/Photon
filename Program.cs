@@ -350,8 +350,8 @@ admin.MapGet("/Tables", () => AdminCall(async () => await adminRepository.GetTab
 admin.MapGet("/Rows/{table},{page},{nRows}", (string table, int page, int nRows, string? q, HttpRequest request) =>
     AdminCall(async () => await adminRepository.GetRows(table, page, nRows, q, AdminFilters(request))));
 
-admin.MapGet("/Options/{table}", (string table, string? q) =>
-    AdminCall(async () => await adminRepository.GetOptions(table, q)));
+admin.MapGet("/Options/{table}", (string table, string? q, int? n) =>
+    AdminCall(async () => await adminRepository.GetOptions(table, q, Math.Clamp(n ?? 30, 1, 200))));
 
 admin.MapGet("/NextKey/{table}", (string table, HttpRequest request) =>
     AdminCall(async () => await adminRepository.NextKey(table, AdminFilters(request))));

@@ -37,6 +37,8 @@ const toText = v => v === null || v === undefined ? '' : String(v)
 let ui = null          // the template's scope, set by init (see the end of this file)
 let searchTimer = null
 let optionTimers = {}
+let pickerTimer = null
+const PICKER_ROWS = 100
 
 const admin = reactive({
     status: 'loading',   // loading | denied | ready
@@ -98,9 +100,11 @@ const admin = reactive({
         this.loadList()
     },
 
-    // columns shown in a grid: all but the parent link (for a child grid) and long text
+    // columns shown in a grid: all but the parent link (for a child grid) and long text, then the
+    // spec's GridExtras (computed, e.g. a view attribute's attribute Comment)
     gridColumns(t, hide) {
         return t.columns.filter(c => c.name !== hide && !(c.isText && (c.maxLength ?? -1) < 0))
+            .concat((t.gridExtras ?? []).map(name => ({ name, extra: true })))
     },
     cell(row, c) {
         const v = toText(row[c.name])
@@ -117,12 +121,14 @@ const admin = reactive({
     async edit(t, row) {
         const values = {}
         const labels = {}
+        const details = {}
         for (const c of t.columns) {
             values[c.name] = toText(row[c.name])
             if (row[c.name + '__label'] !== undefined) labels[c.name] = row[c.name + '__label']
+            if (row[c.name + '__detail'] !== undefined) details[c.name] = toText(row[c.name + '__detail'])
         }
         const key = Object.fromEntries(t.key.map(k => [k, row[k]]))
-        const ed = reactive({ table: t, isNew: false, key, values, labels, extras: row, error: '', busy: false, children: [] })
+        const ed = reactive({ table: t, isNew: false, key, values, labels, details, extras: row, error: '', busy: false, children: [], picker: null })
         this.stack.push(ed)
         this.flash = ''
         this.loadChildren(ed)
@@ -130,7 +136,7 @@ const admin = reactive({
     async create(t, preset = {}) {
         const values = {}
         for (const c of t.columns) values[c.name] = toText(preset[c.name])
-        const ed = reactive({ table: t, isNew: true, key: null, values, labels: {}, extras: {}, error: '', busy: false, children: [] })
+        const ed = reactive({ table: t, isNew: true, key: null, values, labels: {}, details: {}, extras: {}, error: '', busy: false, children: [], picker: null })
         this.stack.push(ed)
         this.flash = ''
         try {
@@ -181,6 +187,7 @@ const admin = reactive({
             if (row) {
                 for (const c of ed.table.columns) ed.values[c.name] = toText(row[c.name])
                 for (const c of ed.table.columns) if (row[c.name + '__label'] !== undefined) ed.labels[c.name] = row[c.name + '__label']
+                for (const c of ed.table.columns) if (row[c.name + '__detail'] !== undefined) ed.details[c.name] = toText(row[c.name + '__detail'])
                 ed.extras = row
             }
         } catch (e) {
@@ -235,14 +242,49 @@ const admin = reactive({
     },
     async resolveLabel(ed, c) {
         const v = ed.values[c.name].trim()
-        if (!/^-?\d+$/.test(v) || Number(v) <= 0) { ed.labels[c.name] = ''; return }
+        if (!/^-?\d+$/.test(v) || Number(v) <= 0) { ed.labels[c.name] = ''; ed.details[c.name] = ''; return }
         try {
             const found = (await api(`Admin/Options/${c.link}` + query({ q: v }))).find(o => String(o.id) === v)
             ed.labels[c.name] = found ? found.label : '(not found)'
+            ed.details[c.name] = found ? toText(found.detail) : ''
         } catch (e) {
             console.log(e.message)
         }
     },
+    // ---- Find: search a link field's table by name and click a result to fill in its Id ----
+    openPicker(ed, c) {
+        if (ed.picker?.column === c.name) { ed.picker = null; return }
+        ed.picker = { column: c.name, link: c.link, q: '', results: [], loading: false, error: '' }
+        this.pickerSearch(ed, 0)
+    },
+    pickerSearch(ed, delay = 250) {
+        const p = ed.picker
+        if (!p) return
+        clearTimeout(pickerTimer)
+        pickerTimer = setTimeout(async () => {
+            p.loading = true
+            const q = p.q
+            try {
+                const results = await api(`Admin/Options/${p.link}` + query({ q, n: PICKER_ROWS }))
+                if (ed.picker === p && p.q === q) { p.results = results; p.error = '' }
+            } catch (e) {
+                p.error = e.message
+                console.log(e.message)
+            }
+            p.loading = false
+        }, delay)
+    },
+    pick(ed, c, o) {
+        ed.values[c.name] = String(o.id)
+        ed.labels[c.name] = o.label
+        ed.details[c.name] = toText(o.detail)
+        ed.picker = null
+    },
+    pickFirst(ed, c) {
+        const first = ed.picker?.results[0]
+        if (first) this.pick(ed, c, first)
+    },
+
     openLink(ed, c) {
         const t = this.spec(c.link)
         const v = ed.values[c.name]
