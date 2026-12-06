@@ -71,6 +71,25 @@ var app = builder.Build();
 
 app.UseHttpsRedirection();
 
+// Under an IIS sub-application (PathBase /Photon), a request for /Photon without the trailing
+// slash would get index.html from the fallback, and its relative links (main.js, BASE_URL)
+// would then resolve against the site root and 404. Redirect it to /Photon/.
+app.Use(async (context, next) =>
+{
+    var request = context.Request;
+    if (request.PathBase.HasValue)
+    {
+        var rawTarget = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestFeature>()?.RawTarget ?? "";
+        var rawPath = rawTarget.Split('?', 2)[0];
+        if (!request.Path.HasValue || (request.Path == "/" && rawPath.Length > 0 && !rawPath.EndsWith('/')))
+        {
+            context.Response.Redirect($"{request.PathBase}/{request.QueryString}");
+            return;
+        }
+    }
+    await next();
+});
+
 app.UseFileServer();
 
 app.UseSwagger();
