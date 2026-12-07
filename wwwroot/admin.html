@@ -82,7 +82,9 @@
             .screen .item {
                 position: absolute;
                 white-space: pre;
-                cursor: pointer;
+                cursor: move;
+                touch-action: none;
+                user-select: none;
             }
 
             .screen .caption {
@@ -96,6 +98,12 @@
 
             .screen .repeat {
                 background: #2a3770;
+            }
+
+            .screen .item.dragging {
+                outline: 2px dashed gold;
+                z-index: 2;
+                opacity: .85;
             }
 
             .screen .item:hover {
@@ -254,12 +262,12 @@
 
                     <!-- view layout preview -->
                     <div v-if="preview(editor)" class="card mb-3">
-                        <div class="card-header py-1 small fw-semibold">Layout (click an item to edit it)</div>
+                        <div class="card-header py-1 small fw-semibold">Layout (drag an item to move it, click it to edit it)</div>
                         <div class="card-body">
                             <div class="screen">
-                                <span v-for="it in preview(editor)" class="item" :class="it.kind" :title="it.title"
+                                <span v-for="it in preview(editor)" class="item" :class="[it.kind, { dragging: dragging === it.row }]" :title="it.title"
                                       :style="{ left: `calc(${it.x}ch + .5rem)`, top: `calc(${it.y} * 1.5em + .5rem)` }"
-                                      @click="edit(it.spec, it.row)">{{ it.kind === 'caption' ? it.text : ' '.repeat(it.len) }}</span>
+                                      @pointerdown="dragStart(editor, it, $event)">{{ it.kind === 'caption' ? it.text : ' '.repeat(it.len) }}</span>
                             </div>
                         </div>
                     </div>

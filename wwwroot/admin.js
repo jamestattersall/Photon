@@ -49,6 +49,7 @@ const admin = reactive({
     stack: [],           // editors: the last one is shown; earlier ones are the breadcrumb
     options: {},         // datalist options, by column key
     flash: '',
+    dragging: null,      // the layout row being dragged (ViewAttributes/ViewCaptions), for styling
 
     get listed() { return this.tables.filter(t => t.listed) },
     get editor() { return this.stack.length ? this.stack[this.stack.length - 1] : null },
@@ -297,6 +298,61 @@ const admin = reactive({
             })
     },
     inputMode(c) { return c.isText ? 'text' : (c.sqlType === 'real' || c.sqlType === 'float' ? 'decimal' : 'numeric') },
+
+    // ---- drag an item in the layout preview to move it: X/Y follow the pointer in whole character
+    // cells and are saved on release; a press without a move opens the item's editor instead ----
+    dragStart(ed, it, e) {
+        if (e.button !== 0 || it.spec.readOnly) return
+        e.preventDefault()
+        const screen = e.currentTarget.closest('.screen')
+        // one character cell: measure ten characters in the screen's font, and its line height
+        const probe = document.createElement('span')
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'
+        probe.textContent = '0000000000'
+        screen.appendChild(probe)
+        const cellW = probe.getBoundingClientRect().width / 10
+        const cellH = probe.getBoundingClientRect().height
+        probe.remove()
+
+        const row = it.row
+        const d = { startX: e.clientX, startY: e.clientY, origX: Number(row.X), origY: Number(row.Y), moved: false }
+        const move = ev => {
+            const dx = Math.round((ev.clientX - d.startX) / cellW)
+            const dy = Math.round((ev.clientY - d.startY) / cellH)
+            if (dx || dy) d.moved = true
+            if (!d.moved) return
+            row.X = Math.min(79, Math.max(0, d.origX + dx))
+            row.Y = Math.min(19, Math.max(0, d.origY + dy))
+        }
+        const up = () => {
+            window.removeEventListener('pointermove', move)
+            window.removeEventListener('pointerup', up)
+            window.removeEventListener('pointercancel', up)
+            this.dragging = null
+            if (!d.moved) { this.edit(it.spec, row); return }
+            if (Number(row.X) !== d.origX || Number(row.Y) !== d.origY) this.saveMove(ed, it, d.origX, d.origY)
+        }
+        window.addEventListener('pointermove', move)
+        window.addEventListener('pointerup', up)
+        window.addEventListener('pointercancel', up)
+        this.dragging = row
+    },
+    async saveMove(ed, it, origX, origY) {
+        const spec = it.spec
+        const row = it.row
+        const values = Object.fromEntries(spec.columns.map(c => [c.name, toText(row[c.name])]))
+        const key = Object.fromEntries(spec.key.map(k => [k, row[k]]))
+        ed.error = ''
+        try {
+            await api(`Admin/Save/${spec.name}`, { key, row: values })
+            this.flash = `${spec.singular} ${row.Seq} moved to ${row.X},${row.Y}.`
+        } catch (e) {
+            row.X = origX
+            row.Y = origY
+            ed.error = e.message
+            console.log(e.message)
+        }
+    },
 
     // ---- view layout preview (Views editor) ----
     preview(ed) {
