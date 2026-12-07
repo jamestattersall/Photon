@@ -355,45 +355,7 @@ public sealed class QuarkRun(IQuarkHost host, int maxSteps = 500_000, int maxDep
     private void Scan(ScanStmt s, int procId)
     {
         int attr = AttributeId(s.Attribute, procId);
-        var values = AttributeValues(attr);
-        IEnumerable<int> seqs = values.Keys.Order();
-        bool ascending = true;   // seq 1 is the latest row, so ascending = latest to earliest
-
-        if (s.From is not null && s.To is not null)
-        {
-            if (s.From.Kind == ScanBoundKind.Element || s.To.Kind == ScanBoundKind.Element)
-            {
-                int max = values.Count == 0 ? 0 : values.Keys.Max();
-                double ElementOf(ScanBound b) => b.Kind switch
-                {
-                    ScanBoundKind.Latest => 1,
-                    ScanBoundKind.Earliest => max,
-                    _ => Number(Eval(b.Value!, procId), procId, s.Line),
-                };
-                double a = ElementOf(s.From), z = ElementOf(s.To);
-                ascending = a <= z;
-                seqs = seqs.Where(q => q >= Math.Min(a, z) && q <= Math.Max(a, z));
-            }
-            else
-            {
-                double KeyOf(ScanBound b) => b.Kind switch
-                {
-                    ScanBoundKind.Earliest => double.NegativeInfinity,
-                    ScanBoundKind.Latest => double.PositiveInfinity,
-                    _ => Number(Eval(b.Value!, procId), procId, s.Line),
-                };
-                double a = KeyOf(s.From), z = KeyOf(s.To);
-                ascending = a >= z;   // from a later date to an earlier one = latest rows first
-                bool bounded = s.From.Kind == ScanBoundKind.Value || s.To.Kind == ScanBoundKind.Value;
-                if (bounded)
-                {
-                    double lo = Math.Min(a, z), hi = Math.Max(a, z);
-                    seqs = seqs.Where(q => values[q].TryNumber(out double k) && k >= lo && k <= hi);
-                }
-            }
-        }
-
-        var order = (ascending ? seqs : seqs.Reverse()).ToList();
+        var order = RowsInRange(AttributeValues(attr), s.From, s.To, procId, s.Line);
         bool hadRow = _scanRows.TryGetValue(attr, out int outerRow);
         try
         {
@@ -410,6 +372,52 @@ public sealed class QuarkRun(IQuarkHost host, int maxSteps = 500_000, int maxDep
         {
             if (hadRow) _scanRows[attr] = outerRow; else _scanRows.Remove(attr);
         }
+    }
+
+    /// <summary>
+    /// The rows (seqs) of an attribute's values that lie between two bounds, in the order from → to:
+    /// element bounds pick by seq (seq 1 is the latest row), value bounds by the row's value (a date).
+    /// Without both bounds, every row, latest first. Shared by scan and report tabular.
+    /// </summary>
+    private List<int> RowsInRange(IReadOnlyDictionary<int, QValue> values, ScanBound? from, ScanBound? to, int procId, int line)
+    {
+        IEnumerable<int> seqs = values.Keys.Order();
+        bool ascending = true;   // seq 1 is the latest row, so ascending = latest to earliest
+
+        if (from is not null && to is not null)
+        {
+            if (from.Kind == ScanBoundKind.Element || to.Kind == ScanBoundKind.Element)
+            {
+                int max = values.Count == 0 ? 0 : values.Keys.Max();
+                double ElementOf(ScanBound b) => b.Kind switch
+                {
+                    ScanBoundKind.Latest => 1,
+                    ScanBoundKind.Earliest => max,
+                    _ => Number(Eval(b.Value!, procId), procId, line),
+                };
+                double a = ElementOf(from), z = ElementOf(to);
+                ascending = a <= z;
+                seqs = seqs.Where(q => q >= Math.Min(a, z) && q <= Math.Max(a, z));
+            }
+            else
+            {
+                double KeyOf(ScanBound b) => b.Kind switch
+                {
+                    ScanBoundKind.Earliest => double.NegativeInfinity,
+                    ScanBoundKind.Latest => double.PositiveInfinity,
+                    _ => Number(Eval(b.Value!, procId), procId, line),
+                };
+                double a = KeyOf(from), z = KeyOf(to);
+                ascending = a >= z;   // from a later date to an earlier one = latest rows first
+                bool bounded = from.Kind == ScanBoundKind.Value || to.Kind == ScanBoundKind.Value;
+                if (bounded)
+                {
+                    double lo = Math.Min(a, z), hi = Math.Max(a, z);
+                    seqs = seqs.Where(q => values[q].TryNumber(out double k) && k >= lo && k <= hi);
+                }
+            }
+        }
+        return (ascending ? seqs : seqs.Reverse()).ToList();
     }
 
     // ---- select / sort --------------------------------------------------------------------
@@ -589,6 +597,11 @@ public sealed class QuarkRun(IQuarkHost host, int maxSteps = 500_000, int maxDep
                     if (Column(t.Column, procId) is int col) target.X = col;
                     break;
 
+                case SettingItem s when s.Name is "static" or "screen":
+                    // report static n / report screen n: view n's single row (seq 1)
+                    WriteView(target, s.Value, null, null, single: true, procId, s.Line);
+                    break;
+
                 case SettingItem s when doc is not null:
                 {
                     QValue value = Eval(s.Value, procId);
@@ -607,7 +620,8 @@ public sealed class QuarkRun(IQuarkHost host, int maxSteps = 500_000, int maxDep
                     break;
 
                 case TabularItem t:
-                    Warn(procId, t.Line, $"{(o.Report ? "report" : "type")} tabular is not supported yet; skipped");
+                    // report tabular n [from a to b | only a]: view n's rows in that range
+                    WriteView(target, t.View, t.From, t.To, single: false, procId, t.Line);
                     break;
 
                 case WordItem w:
@@ -644,6 +658,145 @@ public sealed class QuarkRun(IQuarkHost host, int maxSteps = 500_000, int maxDep
                     break;
             }
         }
+    }
+
+    // views printed inside calculated attributes of views being printed: a limit, so a view can't print itself forever
+    [ThreadStatic] private static int _viewDepth;
+
+    /// <summary>
+    /// Prints a view for the current entity, as Proton lays it out on screen: its captions and its
+    /// attributes' values at their columns, starting on the cursor's line (the next line if it has
+    /// text). single: row 1 only (report static/screen). Otherwise (report tabular/trform) the rows in
+    /// from..to, picked by seq (element bounds) or by the view's date attribute (date bounds), each
+    /// below the last as on a tabular screen. Captions are printed once. The cursor ends on the line after.
+    /// </summary>
+    private void WriteView(ITextTarget target, Expr viewExpr, ScanBound? from, ScanBound? to, bool single, int procId, int line)
+    {
+        if (Column(viewExpr, procId) is not int viewId || viewId <= 0) return;
+        if (host.View(viewId) is not QuarkView view)
+        {
+            Warn(procId, line, $"view {viewId} not found; nothing printed");
+            return;
+        }
+
+        List<int> rows;
+        if (single) rows = [1];
+        else
+        {
+            // a dated view's rows are its date attribute's; otherwise the rows its attributes have values in
+            IReadOnlyDictionary<int, QValue> keys;
+            if (view.DateAttributeId > 0) keys = AttributeValues(view.DateAttributeId);
+            else
+            {
+                var seqs = new Dictionary<int, QValue>();
+                foreach (var f in view.Fields.Where(f => f.Quark == 0))
+                    foreach (int seq in AttributeValues(f.AttributeId).Keys) seqs[seq] = QValue.Empty;
+                keys = seqs;
+                if (from?.Kind == ScanBoundKind.Value || to?.Kind == ScanBoundKind.Value)
+                    Warn(procId, line, $"view {viewId} has no date attribute, so its rows can't be picked by date");
+            }
+            rows = RowsInRange(keys, from, to, procId, line);
+        }
+
+        int baseY = target.X > 0 ? target.Y + 1 : target.Y;
+        int last = baseY - 1;
+
+        void Put(int y, int x, string text)
+        {
+            if (text.Length == 0) return;
+            target.Y = y;
+            target.X = x;
+            target.Write(text);
+            last = Math.Max(last, y);
+        }
+
+        QuarkRun? calculator = null;   // one run for the view's calculated attributes, sharing its globals
+        string Text(QuarkViewField f, int seq)
+        {
+            QValue value;
+            if (f.Quark == 0) value = AttributeValues(f.AttributeId).GetValueOrDefault(seq) ?? QValue.Empty;
+            else if (_viewDepth >= 3) value = QValue.Empty;
+            else
+            {
+                calculator ??= new QuarkRun(host);
+                _viewDepth++;
+                try { value = calculator.Calculate(f.Quark, f.AttributeId, seq); }
+                catch (QuarkRuntimeException) { value = QValue.Bad; }
+                finally { _viewDepth--; }
+            }
+            return ViewText(value, f);
+        }
+
+        // lines are relative to the view's top line, so the view keeps its shape
+        int fieldTop = view.Fields.Count > 0 ? view.Fields.Min(f => f.Y) : 0;
+        int captionTop = view.Captions.Count > 0 ? view.Captions.Min(c => c.Y) : fieldTop;
+
+        if (single)
+        {
+            int top = Math.Min(fieldTop, captionTop);
+            foreach (var c in view.Captions) Put(baseY + c.Y - top, c.X, c.Text);
+            foreach (var f in view.Fields) Put(baseY + f.Y - top, f.X, Text(f, 1));
+        }
+        else
+        {
+            // a tabular view: its rows repeat on the NRows lines from the first attribute's line (the band).
+            // Attributes below the band show more of the selected row on screen (a drug's route, doctor ...):
+            // printed, they go on the line(s) after each row, with their captions after the headings.
+            int band = Math.Max(view.NRows, 1);
+            var rowFields = view.Fields.Where(f => f.Y < fieldTop + band).ToList();
+            var detailFields = view.Fields.Where(f => f.Y >= fieldTop + band).ToList();
+            int rowHeight = rowFields.Count > 0 ? rowFields.Max(f => f.Y) - fieldTop + 1 : 0;
+            int detailTop = detailFields.Count > 0 ? detailFields.Min(f => f.Y) : 0;
+            int detailHeight = detailFields.Count > 0 ? detailFields.Max(f => f.Y) - detailTop + 1 : 0;
+
+            var headings = view.Captions.Where(c => c.Y < fieldTop).ToList();
+            var bandCaptions = view.Captions.Where(c => c.Y >= fieldTop && c.Y < fieldTop + band).ToList();
+            var detailCaptions = view.Captions.Where(c => c.Y >= fieldTop + band).ToList();
+
+            int y = baseY;
+            if (headings.Count > 0)
+            {
+                foreach (var c in headings) Put(baseY + c.Y - captionTop, c.X, c.Text);
+                y = baseY + fieldTop - captionTop;
+            }
+            if (detailCaptions.Count > 0)
+            {
+                int top = detailCaptions.Min(c => c.Y);
+                foreach (var c in detailCaptions) Put(y + c.Y - top, c.X, c.Text);
+                y += detailCaptions.Max(c => c.Y) - top + 1;
+            }
+            foreach (var c in bandCaptions) Put(y + c.Y - fieldTop, c.X, c.Text);
+
+            foreach (int seq in rows)
+            {
+                Step(procId, line);
+                foreach (var f in rowFields) Put(y + f.Y - fieldTop, f.X, Text(f, seq));
+                y += rowHeight;
+                foreach (var f in detailFields) Put(y + f.Y - detailTop, f.X, Text(f, seq));
+                y += detailHeight;
+            }
+            last = Math.Max(last, y - 1);
+        }
+        target.Y = last + 1;
+        target.X = 0;
+    }
+
+    /// <summary>A value as a view shows it: dates and times in the attribute's format (dd.MM.yy without one), cut to its display length.</summary>
+    private static string ViewText(QValue v, QuarkViewField f)
+    {
+        if (v.IsBad || v.IsEmpty) return "";
+        string text = v.ToString();
+        if (f.Format is not null)
+        {
+            try
+            {
+                if (v.Kind == QKind.Date) text = v.AsDateOnly().ToString(f.Format, System.Globalization.CultureInfo.InvariantCulture);
+                else if (v.Kind == QKind.Time) text = new TimeOnly((int)v.Num / 60 % 24, (int)v.Num % 60).ToString(f.Format, System.Globalization.CultureInfo.InvariantCulture);
+            }
+            catch (FormatException) { }
+        }
+        text = text.TrimEnd();
+        return f.Length > 0 && text.Length > f.Length ? text[..f.Length] : text;
     }
 
     /// <summary>A position, column or channel: a whole number from 0, or null (with a warning) if the value isn't a number.</summary>
@@ -803,6 +956,20 @@ public sealed class QuarkRun(IQuarkHost host, int maxSteps = 500_000, int maxDep
             return QValue.Number(values.Count == 0 ? 0 : values.Keys.Max());
         }
 
+        // dseg(text, separator, $array [, flags]): splits text at each separator into $array[1], $array[2] ...
+        // (replacing its elements) and returns the number of parts. The array is written, so it isn't evaluated.
+        if (c.Function == "dseg" && c.Args.Count >= 3 && c.Args[2] is VariableExpr { Index: null } array)
+        {
+            string text = Eval(c.Args[0], procId).ToString();
+            string separator = Eval(c.Args[1], procId).ToString();
+            if (c.Args.Count > 3) Warn(procId, c.Line, "dseg flags aren't known yet; ignored");
+            string[] parts = text.Length == 0 ? [] : separator.Length == 0 ? [text] : text.Split(separator);
+            var variable = FindVariable(array.Name, create: true)!;
+            variable.Elements = [];
+            for (int i = 0; i < parts.Length; i++) variable.Elements[(i + 1).ToString()] = QValue.Text(parts[i]);
+            return QValue.Number(parts.Length);
+        }
+
         var args = c.Args.Select(a => Eval(a, procId)).ToList();
         QValue Arg(int i) => i < args.Count ? args[i] : QValue.Empty;
 
@@ -829,12 +996,39 @@ public sealed class QuarkRun(IQuarkHost host, int maxSteps = 500_000, int maxDep
             case "prompt":
                 return QValue.Text(NextAnswer("prompt", Arg(0).ToString(), procId, c.Line) ?? "");
             case "con": return QValue.Text(string.Concat(args.Select(a => a.ToString())));
+            case "pos":
+            {
+                // pos(text, part): position of part in text, from 1; 0 if it isn't there
+                string part = Arg(1).ToString();
+                return QValue.Number(part.Length == 0 ? 0 : Arg(0).ToString().IndexOf(part, StringComparison.Ordinal) + 1);
+            }
+            case "sub":
+            case "subscript":
+            {
+                // sub(x, a, b ...): position of x in the list a, b ... (from 1); 0 if it isn't there
+                for (int i = 1; i < args.Count; i++)
+                    if (QValue.Compare(Arg(0), args[i]) == 0) return QValue.Number(i);
+                return QValue.Number(0);
+            }
+            case "code":
+                // code(x): a lookup's Id
+                return Arg(0).Kind switch
+                {
+                    QKind.Lookup => QValue.Number(Arg(0).Num),
+                    QKind.Number => Arg(0),
+                    QKind.Empty => QValue.Empty,
+                    _ => QValue.Bad,
+                };
+            case "time":
+                return ToTime(Arg(0));
             case "len": return QValue.Number(Arg(0).ToString().Length);
             case "seg":
             {
+                // seg(text, from, to): the characters at positions from to to (from 1, both included);
+                // without to, from there to the end. seg($line,3,6) is 4 characters; seg($s,$i,$i) is one.
                 string s = Arg(0).ToString();
                 int start = (int)Number(Arg(1), procId, c.Line) - 1;
-                int length = args.Count > 2 ? (int)Number(Arg(2), procId, c.Line) : s.Length;
+                int length = args.Count > 2 ? (int)Number(Arg(2), procId, c.Line) - start : s.Length;
                 if (start < 0) { length += start; start = 0; }
                 if (start >= s.Length || length <= 0) return QValue.Text("");
                 return QValue.Text(s.Substring(start, Math.Min(length, s.Length - start)));
@@ -862,6 +1056,27 @@ public sealed class QuarkRun(IQuarkHost host, int maxSteps = 500_000, int maxDep
     }
 
     // ---- helpers -------------------------------------------------------------------------
+
+    /// <summary>
+    /// time(x): a time from text such as "0940", "940", "9:40" or "09.40" (or a number hhmm), shown
+    /// as hh:mm (time(seg($line,3,6))%5 = "09:40"). Bad if it isn't a valid time, like date("").
+    /// </summary>
+    private static QValue ToTime(QValue v)
+    {
+        if (v.Kind == QKind.Time) return v;
+        if (v.IsBad || v.IsEmpty) return QValue.Bad;
+        string s = v.Kind == QKind.Number ? ((long)v.Num).ToString(System.Globalization.CultureInfo.InvariantCulture) : v.ToString().Trim();
+        int hours, minutes;
+        var parts = s.Split(':', '.');
+        if (parts.Length == 2 && int.TryParse(parts[0], out hours) && int.TryParse(parts[1], out minutes)) { }
+        else if (s.Length is >= 3 and <= 4 && s.All(char.IsDigit))
+        {
+            hours = int.Parse(s[..^2]);
+            minutes = int.Parse(s[^2..]);
+        }
+        else return QValue.Bad;
+        return hours is >= 0 and < 24 && minutes is >= 0 and < 60 ? QValue.Time(hours * 60 + minutes) : QValue.Bad;
+    }
 
     /// <summary>
     /// The answer to the next question the procedure asks (prompt, yes, or a patient selection).

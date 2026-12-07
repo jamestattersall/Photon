@@ -429,7 +429,8 @@ public sealed class Parser
     private static readonly HashSet<string> OutputWords =
         ["nl", "newline", "clear", "ceol", "fgnd", "bgnd", "bell", "idline", "index", "sep", "separator", "end", "notitle", "patient"];
 
-    private static readonly HashSet<string> OutputSettings = ["width", "title", "file", "static"];
+    // static n / screen n: print view n's single row (screen is the same as static)
+    private static readonly HashSet<string> OutputSettings = ["width", "title", "file", "static", "screen"];
 
     /// <summary>Words that start (or close) the next statement on the same line as a type/report.</summary>
     private static readonly HashSet<string> StatementWords =
@@ -464,7 +465,7 @@ public sealed class Parser
                 if (Peek.Line != _t[_p - 1].Line || EndsOutputItem(Peek) || Peek.Kind == TokenKind.Word && StatementWords.Contains(Peek.Text)) break;
                 // options are often written without commas: report static 64 notitle, report x=80 tabular ...
                 if (Peek.Kind == TokenKind.Word &&
-                    (OutputWords.Contains(Peek.Text) || OutputSettings.Contains(Peek.Text) || Peek.Text is "tabular" or "tab" || IsTabWord(Peek.Text) ||
+                    (OutputWords.Contains(Peek.Text) || OutputSettings.Contains(Peek.Text) || Peek.Text is "tabular" or "trform" or "tab" || IsTabWord(Peek.Text) || IsPositionWord(Peek.Text) || IsWidthWord(Peek.Text) ||
                      (Peek.Text is "x" or "y" && PeekAt(1).Is("="))))
                     continue;
                 // items without a comma between them on the same line
@@ -488,6 +489,14 @@ public sealed class Parser
 
     private static bool IsTabWord(string w) => w.Length > 3 && w.StartsWith("tab") && w[3..].All(char.IsDigit);
 
+    /// <summary>width512: report width 512 written as one word.</summary>
+    private static bool IsWidthWord(string w) => w.Length > 5 && w.StartsWith("width") && w[5..].All(char.IsDigit);
+
+    private static bool IsTabularWord(string w) => w.Length > 7 && w.StartsWith("tabular") && w[7..].All(char.IsDigit);
+
+    /// <summary>x15 / y9: a position written without = (type x15,y9,"text" is x=15, y=9).</summary>
+    private static bool IsPositionWord(string w) => w.Length > 1 && w[0] is 'x' or 'y' && w[1..].All(char.IsDigit);
+
     /// <summary>A token that can't start an output item, so a type/report before it has none (or no more).</summary>
     private static bool EndsOutputItem(Token t) =>
         t.Kind == TokenKind.End || t.Is("else") || t.Is("}") || t.Is("begin") || t.Is("{") || t.Is(";");
@@ -506,12 +515,22 @@ public sealed class Parser
             Token next = PeekAt(1);
             bool alone = next.Is(",") || next.Line != line || EndsOutputItem(next) ||
                 next.Kind == TokenKind.Word && (StatementWords.Contains(next.Text) || OutputWords.Contains(next.Text) ||
-                                                OutputSettings.Contains(next.Text) || next.Text == "tabular" || IsTabWord(next.Text));
+                                                OutputSettings.Contains(next.Text) || next.Text is "tabular" or "trform" || IsTabWord(next.Text) || IsPositionWord(next.Text) || IsWidthWord(next.Text));
 
             if (tok.Text is "x" or "y" && next.Is("="))
             {
                 _p += 2;
                 return new PositionItem(tok.Text[0], Expression(), line);
+            }
+            if (IsWidthWord(tok.Text))
+            {
+                _p++;
+                return new SettingItem("width", new LiteralExpr(QValue.Number(int.Parse(tok.Text[5..])), line), line);
+            }
+            if (IsPositionWord(tok.Text))
+            {
+                _p++;
+                return new PositionItem(tok.Text[0], new LiteralExpr(QValue.Number(int.Parse(tok.Text[1..])), line), line);
             }
             if (IsTabWord(tok.Text))
             {
@@ -539,12 +558,20 @@ public sealed class Parser
                 _p++;
                 return new SettingItem(tok.Text, Expression(), line);
             }
-            if (tok.Text == "tabular")
+            // tabular n / trform n [from a to b | only a]: print view n's rows in that range (only: that one row)
+            if (tok.Text is "tabular" or "trform" || IsTabularWord(tok.Text))
             {
                 _p++;
-                var view = Expression();
+                // tabular10+512: the view number written against the word
+                var view = IsTabularWord(tok.Text) ? new LiteralExpr(QValue.Number(int.Parse(tok.Text[7..])), line) : Expression();
+                while (IsTabularWord(tok.Text) && (Peek.Is("+") || Peek.Is("-")))
+                {
+                    Token op = Next();
+                    view = new BinaryExpr(op.Text, view, Multiplicative(), op.Line);
+                }
                 ScanBound? from = null, to = null;
-                if (Accept("from"))
+                if (Accept("only")) from = to = Bound();
+                else if (Accept("from"))
                 {
                     from = Bound();
                     if (Accept("to")) to = Bound();

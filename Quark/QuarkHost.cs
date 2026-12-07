@@ -48,6 +48,24 @@ public interface IQuarkHost
     /// <summary>An attribute's name (such as "ID.HNO") for messages, or null if unknown.</summary>
     string? AttributeName(int attributeId) => null;
 
+    /// <summary>A view's layout, for report static/screen and report/type tabular/trform. Null if unknown.</summary>
+    QuarkView? View(int viewId) => null;
+
     /// <summary>A problem that doesn't stop the run (unsupported statement, unknown function ...).</summary>
     void Warn(int procedureId, int line, string message);
 }
+
+/// <summary>A caption on a view, at screen column X, line Y.</summary>
+public sealed record QuarkViewCaption(int X, int Y, string Text);
+
+/// <summary>
+/// An attribute on a view, at screen column X, line Y (a tabular view's first row). Length: its display
+/// width (0 = unlimited); Format: a .NET date/time format; Quark: the procedure that calculates it (0 = stored).
+/// </summary>
+public sealed record QuarkViewField(int AttributeId, int X, int Y, int Length, string? Format, int Quark);
+
+/// <summary>
+/// A view's layout. DateAttributeId dates its rows (the table's date attribute, else its attributes'):
+/// report tabular n from date a to date b picks rows by it. 0 = not dated.
+/// </summary>
+public sealed record QuarkView(int Id, int NRows, int DateAttributeId, IReadOnlyList<QuarkViewCaption> Captions, IReadOnlyList<QuarkViewField> Fields);

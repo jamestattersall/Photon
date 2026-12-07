@@ -23,10 +23,12 @@ public sealed class ScreenOutput
 
     public List<ScreenSegment> Segments { get; } = [];
 
+    /// <summary>Writes at X on row Y. Text past the screen's edge (column 80) isn't shown; the cursor still moves past it.</summary>
     public void Write(string text)
     {
         if (text.Length == 0) return;
-        Segments.Add(new ScreenSegment(X, Y, text, Bright));
+        int shown = Math.Min(text.Length, Width - X);
+        if (shown > 0) Segments.Add(new ScreenSegment(X, Y, text[..shown], Bright));
         X += text.Length;
     }
 
@@ -62,6 +64,7 @@ public sealed class ReportDocument(int channel)
     public string? Title { get; set; }
     public bool NoTitle { get; set; }
     public string? File { get; set; }
+    /// <summary>Columns in a line (report width n, e.g. 132 or 512); text past it is cut off.</summary>
     public int Width { get; set; } = 80;
 
     /// <summary>report end was reached; later output on this channel starts a new report.</summary>
@@ -70,16 +73,24 @@ public sealed class ReportDocument(int channel)
     public int X { get; set; }
     public int Y { get; set; }
 
+    /// <summary>Writes at X on line Y. Text past the report's width (report width n; 80 by default) is cut off.</summary>
     public void Write(string text)
     {
         if (text.Length == 0) return;
+        if (X >= Width)
+        {
+            X += text.Length;
+            return;
+        }
+        int cut = Math.Max(0, X + text.Length - Width);   // the cursor still moves past the whole text
+        if (cut > 0) text = text[..^cut];
         while (_lines.Count <= Y) _lines.Add(new StringBuilder());
         var line = _lines[Y];
         if (line.Length < X) line.Append(' ', X - line.Length);
         int overlap = Math.Min(text.Length, line.Length - X);
         if (overlap > 0) line.Remove(X, overlap);
         line.Insert(X, text);
-        X += text.Length;
+        X += text.Length + cut;
     }
 
     public void NewLine()

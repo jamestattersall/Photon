@@ -26,8 +26,10 @@ public sealed class QuarkService(string connectionString)
 
     private readonly ConcurrentDictionary<int, ViewInfo> _views = new();
     private readonly ConcurrentDictionary<int, Procedure?> _procedures = new();
+    private readonly ConcurrentDictionary<int, QuarkView?> _layouts = new();
     private readonly ConcurrentDictionary<string, byte> _logged = new();
     private Dictionary<string, int>? _attributeIds;
+    private Dictionary<int, LookupRow>? _lookups;
 
     /// <summary>Adds the calculated values for one page of a view to the stored values from GetViewValues.</summary>
     public async Task<IEnumerable<ViewValue>> AddCalculatedValues(int viewId, int entityId, int page, IEnumerable<ViewValue> stored)
@@ -200,7 +202,9 @@ public sealed class QuarkService(string connectionString)
     public void ClearMetadataCache()
     {
         _views.Clear();
+        _layouts.Clear();
         _attributeIds = null;
+        _lookups = null;
     }
 
     private async Task<ViewInfo> GetViewInfo(int viewId)
@@ -266,6 +270,54 @@ WHERE va.ViewId = @viewId AND a.Quark IS NOT NULL AND a.Quark <> 0;",
             .GroupBy(a => a.Name.Trim(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
         return ids.TryGetValue(name, out int id) ? id : null;
+    }
+
+    /// <summary>A lookup by Id (Ids are unique across lookup types; the dictionary, type -1, has negative Ids), or null.</summary>
+    private LookupRow? GetLookup(SqlConnection cn, int id)
+    {
+        var lookups = _lookups ??= cn.Query<LookupRow>("SELECT Id, CAST(LookupTypeId AS int) LookupTypeId, Name FROM Lookups")
+            .GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
+        return lookups.GetValueOrDefault(id);
+    }
+
+    private sealed class LookupRow { public int Id { get; set; } public int LookupTypeId { get; set; } public string? Name { get; set; } }
+
+    /// <summary>
+    /// A view's captions and attributes, for report static / tabular. Its rows are dated by its table's
+    /// date attribute, else by the first of its attributes that has one.
+    /// </summary>
+    private QuarkView? GetLayout(SqlConnection cn, int viewId) => _layouts.GetOrAdd(viewId, _ =>
+    {
+        if (viewId is <= 0 or > short.MaxValue) return null;
+        using var multi = cn.QueryMultiple(@"
+SELECT CAST(v.NRows AS int) NRows, CAST(ISNULL(t.DateAttributeId, 0) AS int) DateAttributeId
+FROM Views v LEFT JOIN Tables t ON t.Id = v.TableId WHERE v.Id = @viewId;
+SELECT CAST(X AS int) X, CAST(Y AS int) Y, Caption Text FROM ViewCaptions WHERE ViewId = @viewId ORDER BY Y, X;
+SELECT CAST(va.AttributeId AS int) AttributeId, CAST(va.X AS int) X, CAST(va.Y AS int) Y,
+       CAST(ISNULL(a.DisplayLength, 0) AS int) Length, a.[Format], CAST(ABS(ISNULL(a.Quark, 0)) AS int) Quark,
+       CAST(ISNULL(a.DateAttributeId, 0) AS int) DateAttributeId
+FROM ViewAttributes va INNER JOIN Attributes a ON a.Id = va.AttributeId WHERE va.ViewId = @viewId ORDER BY va.Y, va.X;",
+            new { viewId = (short)viewId });
+        var head = multi.ReadSingleOrDefault<ViewHead>();
+        if (head is null) return null;
+        var captions = multi.Read<CaptionRow>().Select(c => new QuarkViewCaption(c.X, c.Y, c.Text?.TrimEnd() ?? "")).ToList();
+        var fields = multi.Read<FieldRow>().ToList();
+        int dateAttribute = head.DateAttributeId > 0 ? head.DateAttributeId : fields.FirstOrDefault(f => f.DateAttributeId > 0)?.DateAttributeId ?? 0;
+        return new QuarkView(viewId, head.NRows, dateAttribute, captions,
+            [.. fields.Select(f => new QuarkViewField(f.AttributeId, f.X, f.Y, f.Length, string.IsNullOrWhiteSpace(f.Format) ? null : f.Format.Trim(), f.Quark))]);
+    });
+
+    private sealed class CaptionRow { public int X { get; set; } public int Y { get; set; } public string? Text { get; set; } }
+
+    private sealed class FieldRow
+    {
+        public int AttributeId { get; set; }
+        public int X { get; set; }
+        public int Y { get; set; }
+        public int Length { get; set; }
+        public string? Format { get; set; }
+        public int Quark { get; set; }
+        public int DateAttributeId { get; set; }
     }
 
     private string? GetAttributeName(SqlConnection cn, int attributeId)
@@ -453,6 +505,29 @@ UNION SELECT EntityId FROM ValueNumbers WHERE AttributeId = @attributeId AND Seq
                 .Select(p => (p.X, p.Text?.TrimEnd() ?? ""))];
 
         private sealed class IdLinePart { public string? Text { get; set; } public int X { get; set; } }
+
+        /// <summary>
+        /// Functions that read the database: dict(n) is dictionary entry n (lookup type -1, Id -n);
+        /// ncode(x) is the lookup with Id x in a lookup type above 0. Both give the lookup (its name as text).
+        /// </summary>
+        public QValue? CallFunction(string name, IReadOnlyList<QValue> args)
+        {
+            switch (name)
+            {
+                case "dict":
+                case "ncode":
+                {
+                    if (args.Count == 0 || args[0].IsBad || args[0].IsEmpty || !args[0].TryNumber(out double n)) return QValue.Bad;
+                    int id = name == "dict" ? -(int)Math.Abs(n) : (int)n;
+                    var lookup = service.GetLookup(cn, id);
+                    bool ok = lookup is not null && (name == "dict" ? lookup.LookupTypeId == -1 : lookup.LookupTypeId > 0);
+                    return ok ? QValue.Lookup(id, LookupName(lookup!.Name)) : QValue.Bad;
+                }
+            }
+            return null;
+        }
+
+        public QuarkView? View(int viewId) => service.GetLayout(cn, viewId);
 
         public QValue? Word(string word) => word switch
         {

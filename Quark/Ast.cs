@@ -76,10 +76,10 @@ public sealed record ChannelItem(Expr Channel, int Line) : OutputItem(Line);
 /// <summary>A bare word: nl, newline, clear, ceol, fgnd, bgnd, idline, index, sep, separator, end, notitle, patient, ctrl.</summary>
 public sealed record WordItem(string Word, int Line) : OutputItem(Line);
 
-/// <summary>A report setting with a value: width n, title e, file e, static n.</summary>
+/// <summary>A report setting with a value: width n, title e, file e; static n / screen n print view n's row 1.</summary>
 public sealed record SettingItem(string Name, Expr Value, int Line) : OutputItem(Line);
 
-/// <summary>tabular n [from a to b]: prints rows of a screen; not supported yet.</summary>
+/// <summary>tabular n / trform n [from a to b | only a]: prints view n's rows in that range (From = To for only).</summary>
 public sealed record TabularItem(Expr View, ScanBound? From, ScanBound? To, int Line) : OutputItem(Line);
 
 /// <summary>type ... (Report false: writes on the screen) or report ... (Report true: writes to a report).</summary>
