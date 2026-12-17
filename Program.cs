@@ -272,7 +272,7 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
 
     try
     {
-        var userStarter = await repository.TryLogin(request.pPwd);
+        var userStarter = await repository.TryLogin(request.pPwd, httpContext.User.Identity?.Name ?? request.userName);
         if (userStarter == null)
         {
             resp.IsAuthenticated = false;

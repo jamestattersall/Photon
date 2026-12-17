@@ -1,5 +1,6 @@
 ﻿using Dapper;
 using Microsoft.Data.SqlClient;
+using Serilog;
 using System.Data;
 using System.Data.Common;
 using System.Text;
@@ -16,14 +17,23 @@ public class ProtonRepository
         SqlMapper.AddTypeHandler(new SqlDateOnlyTypeHandler());
         SqlMapper.AddTypeHandler(new SqlTimeOnlyTypeHandler());
     }
-    public async Task<UserStarter> TryLogin(string pwd)
+    public async Task<UserStarter> TryLogin(string pwd, string? userName = null)
     {
         var encrypted = Decrypt(pwd);
-        var userStarter = await GetSingleAsync<UserStarter>("SELECT top 1 * FROM UserStarters WHERE UserCode COLLATE Latin1_General_CS_AS = @userCode COLLATE Latin1_General_CS_AS",
-            new { userCode = encrypted });
+        UserStarter? userStarter;
+        using (var cn = new SqlConnection(_connectionString))
+        {
+            await cn.OpenAsync();
+            Log.Information("Logged into database {Database} on {Server} for {UserName}.", cn.Database, cn.DataSource, userName);
+            userStarter = await cn.QueryFirstOrDefaultAsync<UserStarter>("SELECT top 1 * FROM UserStarters WHERE UserCode COLLATE Latin1_General_CS_AS = @userCode COLLATE Latin1_General_CS_AS",
+                new { userCode = encrypted });
+        }
 
         if (userStarter != null)
         {
+            Log.Information("Proton password in the database matches the input for {UserName}.", userName);
+            Log.Information("Loading metadata for {UserName}: menu {MenuId}, entity type {EntityTypeId}.",
+                userName, userStarter.MenuId, userStarter.EntityTypeId);
             // MenuId is 0 when the user's starter function isn't a menu: use the first menu instead
             var menuId = userStarter.MenuId;
             if (menuId == 0)
