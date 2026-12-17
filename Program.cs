@@ -258,8 +258,11 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
     {
         princ = httpContext.User; 
     }
-    var c = princ.Claims.Where(c => allowedRoles.Contains(WindowsAuthHelper.GetClaimName(c)));
-    if (c.Count()==0)
+    // Resolve each claim once (GetClaimName translates group SIDs to names, which is slow).
+    var claimNames = princ.Claims.Select(WindowsAuthHelper.GetClaimName)
+        .Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var matchedRoles = claimNames.Where(allowedRoles.Contains).ToList();
+    if (matchedRoles.Count == 0)
     {
         resp.IsAuthenticated = false;
         resp.Message = $"User {request.userName} is not in any allowed roles.";
@@ -283,16 +286,29 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
         resp.UserStarter = userStarter;
 
         var adminRoles = new HashSet<string>(config.GetSection("AuthSettings:AdminRoles").Get<string[]>() ?? [], StringComparer.OrdinalIgnoreCase);
-        if (princ.Claims.Any(c => adminRoles.Contains(WindowsAuthHelper.GetClaimName(c))))
+
+        // Keep the cookie small: only the name and the roles Photon checks. A Windows principal
+        // carries a groupsid claim for every AD group (nested ones too); serialised into the
+        // cookie, that can exceed the server's request-header limit (HTTP 400 "request header
+        // too long") for users in many groups, on every request until the cookie is cleared.
+        var userName = princ.Identity?.Name ?? request.userName ?? string.Empty;
+        var cookieClaims = new List<Claim>
+        {
+            new(ClaimTypes.Name, userName),
+            new(ClaimTypes.NameIdentifier, userName)
+        };
+        cookieClaims.AddRange(matchedRoles.Select(r => new Claim(ClaimTypes.Role, r)));
+        if (claimNames.Any(adminRoles.Contains))
         {
             resp.IsAdmin = true;
-            princ = new ClaimsPrincipal(princ.Identities);
-            princ.AddIdentity(new ClaimsIdentity([new Claim(ClaimTypes.Role, AdminRole)], AdminRole));
+            cookieClaims.Add(new Claim(ClaimTypes.Role, AdminRole));
         }
+        var cookiePrincipal = new ClaimsPrincipal(
+            new ClaimsIdentity(cookieClaims, CookieAuthenticationDefaults.AuthenticationScheme));
 
         await httpContext.SignInAsync(
         CookieAuthenticationDefaults.AuthenticationScheme,
-        princ,
+        cookiePrincipal,
         new AuthenticationProperties
         {
             IsPersistent = false, // Session cookie (clears when browser closes)
