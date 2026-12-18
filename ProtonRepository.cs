@@ -24,7 +24,11 @@ public class ProtonRepository
         using (var cn = new SqlConnection(_connectionString))
         {
             await cn.OpenAsync();
-            Log.Information("Logged into database {Database} on {Server} for {UserName}.", cn.Database, cn.DataSource, userName);
+            // The SQL login and database user the app connects as (under IIS with Integrated Security,
+            // the app pool identity, not the person logging in): needs no table permissions to read.
+            var (sqlLogin, dbUser) = await cn.QuerySingleAsync<(string, string)>("SELECT SUSER_SNAME(), USER_NAME()");
+            Log.Information("Logged into database {Database} on {Server} for {UserName} as SQL login {SqlLogin} (database user {DbUser}).",
+                cn.Database, cn.DataSource, userName, sqlLogin, dbUser);
             userStarter = await cn.QueryFirstOrDefaultAsync<UserStarter>("SELECT top 1 * FROM UserStarters WHERE UserCode COLLATE Latin1_General_CS_AS = @userCode COLLATE Latin1_General_CS_AS",
                 new { userCode = encrypted });
         }
