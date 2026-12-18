@@ -70,11 +70,15 @@ public partial class Proton2Context : DbContext
 
     public virtual DbSet<ViewCaption> ViewCaptions { get; set; }
 
+    // Options passed to the constructor (DemoBuilder points it at another database) win over the importer's settings.
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-        => optionsBuilder.UseSqlServer(
+    {
+        if (optionsBuilder.IsConfigured) return;
+        optionsBuilder.UseSqlServer(
                   Utilities.ConfigurationManager.AppSettings.SQLConnectionString(false)
             )
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

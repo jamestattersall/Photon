@@ -155,7 +155,15 @@ const app = reactive({
 
     },
     async init() {
-        
+        // the single-file demo (DemoBuilder Output=Html) answers requests in the page: no Windows login
+        if (window.photonApi) {
+            const data = await window.photonApi.get('user');
+            this.userName = data.userName;
+            this.requireNetworkLogin = data.requireNetworkLogin;
+            this.loginMessage = data.loginMessage ?? '';
+            return;
+        }
+
         const response = await fetch(BASE_URL + 'user', {
             method: 'GET',
             headers: {
@@ -984,6 +992,7 @@ class FetchWrapper {
 
     async get(url) {
         resetLoginTimer()
+        if (window.photonApi) return window.photonApi.get(url)   // single-file demo
         const response = await fetch(`${this.baseUrl}${url}`,
             {
                 method: 'GET',
@@ -1002,6 +1011,10 @@ class FetchWrapper {
     }
 
     async post(url, data) {
+        if (window.photonApi) {   // single-file demo
+            resetLoginTimer()
+            return window.photonApi.post(url, data)
+        }
         const response = await fetch(`${this.baseUrl}${url}`, {
             method: 'POST',
             body: JSON.stringify(data),

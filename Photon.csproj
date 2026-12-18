@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
-    <DefaultItemExcludes>$(DefaultItemExcludes);ProtonImport/**;Quark/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);ProtonImport/**;Quark/**;DemoBuilder/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

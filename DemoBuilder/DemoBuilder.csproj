@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <PackageReference Include="Serilog" Version="4.4.2" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the EF model (Proton2Context) creates the schema; Sql/Schema.sql is embedded in it -->
+    <ProjectReference Include="..\ProtonImport\ProtonImport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the page inlined into the single-file demo (Output=Html, HtmlWriter.cs): Photon's front end
+         as it is when DemoBuilder is built, and the stand-in for its server -->
+    <None Include="..\wwwroot\index.html;..\wwwroot\main.js;..\wwwroot\graphics.js;..\wwwroot\petite-vue.js;..\wwwroot\bootstrap.min.css;..\wwwroot\favicon.ico"
+          Link="web\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Update="Web\demo-api.js" Link="web\demo-api.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

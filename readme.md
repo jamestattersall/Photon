@@ -6,6 +6,7 @@ The importer that creates this copy is included in this repository, in the `Prot
 This repository contains two projects, both built from `Photon.sln`:
 - **Photon** - an html/javascript user interface viewed in a web browser, served by a .NET 11/Dapper web API.
 - **ProtonImport** - a console application that reads a Proton database and copies its metadata and data into MSSQL.
+- **DemoBuilder** - a console application that builds a small demonstration database with fake patients and a reduced set of screens, from a real copy's metadata (see `DemoBuilder/readme.md`).
 
 ### Installation
 Requires .NET 11+.
