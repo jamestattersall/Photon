@@ -133,6 +133,6 @@ public static class Screens
         new(4, "Admissions", [new(0, "Admission", "SCRN", 803), new(1, "Discharge", "SCRN", 801), new(2, "All disch.", "SCRN", 802), new(8, "Prev menu", "", NextMenuId: -2)]),
         new(5, "Dialysis", [new(0, "HD prescrip", "SCRN", 600), new(1, "Schedule", "SCRN", 536), new(2, "HD record", "SCRN", 500), new(3, "Flow sheet", "SCRN", 599), new(8, "Prev menu", "", NextMenuId: -2)]),
         // shown after a screen with rows to page through, as Proton's *Tabular retrieval menu
-        new(TabularMenu, "*Tabular retrieval", [new(6, "Down screen", "3"), new(7, "Up screen", "2"), new(8, "Finished", "6", NextMenuId: -2)]),
+        new(TabularMenu, "*Tabular retrieval", [new(0, "Change", "5"), new(6, "Down screen", "3"), new(7, "Up screen", "2"), new(8, "Finished", "6", NextMenuId: -2)]),
     ];
 }

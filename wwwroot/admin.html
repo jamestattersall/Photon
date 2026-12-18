@@ -237,6 +237,12 @@
                                              :class="{ missing: editor.labels[c.name] === '(not found)' }"
                                              @click="openLink(editor, c)" title="Open">{{ editor.labels[c.name] }}</div>
                                         <div v-if="c.link && editor.labels[c.name] && editor.details[c.name]" class="help">{{ editor.details[c.name] }}</div>
+                                        <div v-for="b in (editor.table.bits || {})[c.name] || []" class="form-check small mt-1">
+                                            <input class="form-check-input" type="checkbox" :id="'bit-' + c.name + '-' + b.value"
+                                                   :checked="hasBit(editor, c, b)" :disabled="editor.table.readOnly"
+                                                   @change="setBit(editor, c, b, $event.target.checked)">
+                                            <label class="form-check-label" :for="'bit-' + c.name + '-' + b.value">{{ b.label }}</label>
+                                        </div>
                                         <div v-if="editor.table.help[c.name]" class="help">{{ editor.table.help[c.name] }}</div>
                                     </div>
                                 </div>

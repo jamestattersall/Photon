@@ -119,6 +119,45 @@ AND l.Name like @SearchTerm + '%'
 ORDER BY l.Name",
         new { AttributeId = attributeId, SearchTerm = AnsiSearchTerm(searchTerm), NRows = nRows });
     }
+    // the lookups an attribute may take: its lookup type, or for type -1 (Proton's dictionary) Ids Min..Max
+    private const string AttributeLookups = @"
+FROM Attributes a
+INNER JOIN Lookups l on (a.LookupTypeId>0 AND l.LookupTypeId=a.LookupTypeId) OR (a.lookupTypeId=-1 AND l.id>=a.Min AND l.id <=a.max)
+WHERE a.Id=@AttributeId";
+
+    /// <summary>
+    /// For the lookup picker: how many lookups an attribute may take and the longest name, with
+    /// all of them when there are no more than <paramref name="maxItems"/> (otherwise the page searches).
+    /// </summary>
+    public async Task<LookupInfo> GetLookupInfo(int attributeId, int maxItems)
+    {
+        using var cn = new SqlConnection(_connectionString);
+        var info = await cn.QuerySingleAsync<LookupInfo>(
+            "SELECT COUNT(*) [Count], ISNULL(MAX(LEN(l.Name)), 0) MaxLength" + AttributeLookups,
+            new { AttributeId = attributeId });
+        if (info.Count <= maxItems)
+        {
+            info.Items = [.. await cn.QueryAsync<LookupItem>(
+                "SELECT l.Id, l.Name, l.Code" + AttributeLookups + " ORDER BY l.Name",
+                new { AttributeId = attributeId })];
+        }
+        return info;
+    }
+
+    /// <summary>
+    /// Lookups whose name contains the term or whose code starts with it; names starting with it first.
+    /// </summary>
+    public async Task<IEnumerable<LookupItem>> SearchLookups(int attributeId, string? term, int nRows)
+    {
+        // the term is matched literally: escape LIKE's wildcards
+        string literal = (term ?? "").Trim().Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
+        return await GetResultAsync<LookupItem>(@"
+SELECT TOP (@NRows) l.Id, l.Name, l.Code" + AttributeLookups + @"
+AND (l.Name LIKE '%' + @Term + '%' OR l.Code LIKE @Term + '%')
+ORDER BY CASE WHEN l.Name LIKE @Term + '%' THEN 0 ELSE 1 END, l.Name",
+            new { AttributeId = attributeId, Term = AnsiSearchTerm(literal), NRows = Math.Clamp(nRows, 1, 500) });
+    }
+
     public async Task<IEnumerable<IndexType>> GetLookups(int attributeId, int page, int nRows)
     {
         return await GetResultAsync<IndexType>(@"
@@ -135,7 +174,8 @@ FETCH NEXT @NRows ROWS ONLY",
     public async Task<IEnumerable<ViewAttribute>> GetViewAttributes(int viewId)
     {
         return await GetResultAsync<ViewAttribute>(@"
-SELECT AttributeId, a.Name + CASE WHEN a.Comment IS NULL THEN '' ELSE ' ' + a.Comment END [Name], v.X, v.Y, a.DataTypeId, a.DisplayLength
+SELECT AttributeId, a.Name + CASE WHEN a.Comment IS NULL THEN '' ELSE ' ' + a.Comment END [Name], v.X, v.Y, a.DataTypeId, a.DisplayLength,
+    a.TableId, CAST(CASE WHEN ISNULL(a.Quark, 0) <> 0 THEN 1 ELSE 0 END AS bit) Calculated
 FROM ViewAttributes v 
 INNER JOIN Attributes a ON a.Id=v.AttributeId
 WHERE v.ViewId = @ViewId",
@@ -169,7 +209,7 @@ WHERE v.ViewId = @ViewId",
     public async Task<IEnumerable<View>> GetViews(int entityTypeId)
     {
         var vs = await GetResultAsync<View>(@"
-SELECT v.Id, v.Name, v.nRows, t.DateAttributeId
+SELECT v.Id, v.Name, v.nRows, t.DateAttributeId, v.TableId
 FROM Views v
 INNER JOIN Tables t ON t.Id = v.TableId
 WHERE t.EntityTypeId = @entityTypeId
@@ -242,7 +282,7 @@ ORDER BY d.Value",
 
         using var multi = await cn.QueryMultipleAsync(@"
 SELECT Id, Name FROM Menus WHERE Id=@Id
-SELECT Seq, Name, Priv1 , [Function], Parameter1, Parameter2, Parameter3, Parameter4, NextMenuId, StartMenuId
+SELECT Seq, Name, Priv1 , [Function], Flags, Parameter1, Parameter2, Parameter3, Parameter4, NextMenuId, StartMenuId
 FROM MenuItems 
 WHERE MenuId=@Id
 AND Seq < 9
@@ -308,51 +348,6 @@ GROUP BY v.NRows",
         }
     }
 
-    public async Task<IResult> ProcessUpdates(BatchRequestDto request)
-    {
-        using var cn = new SqlConnection(_connectionString);
-
-        try
-        {
-            cn.Open();
-
-            await cn.ExecuteAsync(@" 
-            IF OBJECT_ID('BatchStaging') IS NOT NULL
-                DROP TABLE BatchStaging
-            ");
-
-            await cn.ExecuteAsync(@"
-            CREATE TABLE BatchStaging (
-                Action VARCHAR(10),
-                EntityId INT,
-                AttributeId smallint,
-                Seq INT,
-                Text VARCHAR(255)
-            );");
-
-            var stagingRecords = new List<object>();
-
-            stagingRecords.AddRange(request.Add.Select(c => new { Action = "CREATE", c.EntityId, c.AttributeId, c.Seq, c.Text }));
-            stagingRecords.AddRange(request.Update.Select(u => new { Action = "UPDATE", u.EntityId, u.AttributeId, u.Seq, u.Text }));
-            stagingRecords.AddRange(request.Delete.Select(id => new { Action = "DELETE", EntityId = id, AttributeId = 0, Seq = 0, Text = "" }));
-
-            // 4. Bulk insert the instructions into the temp table
-            const string insertStagingSql = @"
-            INSERT INTO BatchStaging (Action, EntityId, AttributeId, Seq, Text) 
-            VALUES (@Action, @EntityId, @AttributeId, @Seq, @Text);";
-
-            await cn.ExecuteAsync(insertStagingSql, stagingRecords);
-
-
-        }
-        catch (SqlException ex)
-        {
-            return Results.Problem(detail: ex.Message, statusCode: 500, title: "Database execution failed.");
-        }
-
-        return Results.Ok(new { message = "Batch processing completed successfully." });
-    }
-
     static string Decrypt(string input)
     {
         var chars = input.ToCharArray();
@@ -406,9 +401,20 @@ public class ViewValue
     public required string Text { get; set; }
 }
 
-public record ValueDto(int EntityId, Int16 AttributeId, int Seq, string Text);
+/// <summary>For the lookup picker: the number of lookups, the longest name, and all of them if few.</summary>
+public class LookupInfo
+{
+    public int Count { get; set; }
+    public int MaxLength { get; set; }
+    public List<LookupItem>? Items { get; set; }
+}
 
-public record BatchRequestDto(List<ValueDto> Add, List<ValueDto> Delete, List<ValueDto> Update);
+public class LookupItem
+{
+    public int Id { get; set; }
+    public required string Name { get; set; }
+    public string? Code { get; set; }
+}
 
 
 
@@ -453,6 +459,8 @@ public class View
     public string? Name { get; set; }
     public byte NRows { get; set; }
     public short? DateAttributeId { get; set; }
+    /// <summary>The table whose rows the view shows (and whose attributes can be changed in it).</summary>
+    public short TableId { get; set; }
     public IEnumerable<ViewText> Captions { get; set; } = [];
     public IEnumerable<ViewAttribute> ViewAttributes { get; set; } = [];
 }
@@ -465,6 +473,9 @@ public class ViewAttribute
     public byte DisplayLength { get; set; }
     public byte X { get; set; }
     public byte Y { get; set; }
+    public short? TableId { get; set; }
+    /// <summary>Has a Quark procedure: worked out, not stored, so it can't be changed.</summary>
+    public bool Calculated { get; set; }
 }
 
 public class DatedValue

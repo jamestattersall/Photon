@@ -298,6 +298,12 @@ const admin = reactive({
             })
     },
     inputMode(c) { return c.isText ? 'text' : (c.sqlType === 'real' || c.sqlType === 'float' ? 'decimal' : 'numeric') },
+    // a named bit of a flags column (the spec's Bits), as a checkbox that sets or clears it in the field
+    hasBit(ed, c, b) { return ((Number(ed.values[c.name]) || 0) & b.value) === b.value },
+    setBit(ed, c, b, on) {
+        const v = Number(ed.values[c.name]) || 0
+        ed.values[c.name] = String(on ? v | b.value : v & ~b.value)
+    },
 
     // ---- drag an item in the layout preview to move it: X/Y follow the pointer in whole character
     // cells and are saved on release; a press without a move opens the item's editor instead ----

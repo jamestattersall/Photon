@@ -103,7 +103,7 @@ public sealed partial class HtmlWriter(DemoMetadata meta, string password)
                 format = S(AttributeRow(I(a, "AttributeId")), "Format"),
             }),
             attributes = Attributes(),
-            lookups = meta.Lookups.Select(l => new object[] { l.Id, l.LookupTypeId, l.Name }),
+            lookups = meta.Lookups.Select(l => new object?[] { l.Id, l.LookupTypeId, l.Name, l.Code }),
             tableDates = meta.TableDateAttributes.ToDictionary(t => t.Key.ToString(CultureInfo.InvariantCulture), t => t.Value),
             attributeUse = AttributeUses(),
             patients = patients.ToDictionary(p => p.Key.ToString(CultureInfo.InvariantCulture), p => p.Value),
@@ -135,6 +135,7 @@ public sealed partial class HtmlWriter(DemoMetadata meta, string password)
                 id = I(v, "Id"),
                 name = S(v, "Name"),
                 nRows = I(v, "NRows"),
+                tableId = I(v, "TableId"),
                 dateAttributeId = (int)meta.TableDateAttributes.GetValueOrDefault((short)I(v, "TableId")),
                 captions = Rows("ViewCaptions").Where(c => I(c, "ViewId") == I(v, "Id"))
                     .Select(c => new { text = S(c, "Caption") ?? "", x = I(c, "X"), y = I(c, "Y") }),
@@ -150,6 +151,8 @@ public sealed partial class HtmlWriter(DemoMetadata meta, string password)
                         displayLength = I(attribute, "DisplayLength"),
                         x = I(a, "X"),
                         y = I(a, "Y"),
+                        tableId = NI(attribute, "TableId"),
+                        calculated = false,   // the demo has no Quark
                     };
                 }),
             }),

@@ -89,7 +89,8 @@ This writes one HTML file (`HtmlFile`, about 1.6 MB for 50 patients) that opens 
 
 - The page is Photon's own front end (`wwwroot/index.html`, `main.js`, `graphics.js`, `petite-vue.js`, the CSS), copied into DemoBuilder's output (`web/`) when DemoBuilder is built and inlined into the file, so rebuild DemoBuilder after changing the front end.
 - `Web/demo-api.js` stands in for the server. `main.js` sends its requests to `window.photonApi` when it exists (`FetchWrapper` and `init`); otherwise the page is unchanged. Each endpoint mirrors the server code it replaces (`GetViewValues`, `GetEntityIdLine`, `NPages`, `DatedValues`, `Indexes`, `Lookups`, `AttributeConfig`, `AttributeUse`, `Menu`, `LongText`), which the comments name, so change both sides together.
-- There is no Windows login: the login page shows only the Proton password, with a note of the demo password. Edits are not saved, Quark procedures don't run, and there is no Admin link.
+- There is no Windows login: the login page shows only the Proton password, with a note of the demo password. Quark procedures don't run, and there is no Admin link.
+- Values can be changed as in Photon (Change on a screen's menu, or in the Advanced menu), with the same checks; `demo-api.js` applies the changes to the data in the page, so they last until the page is reloaded and the file itself never changes.
 - The data (metadata, patients, indexes) is gzipped JSON in the page, unpacked by the browser (`DecompressionStream`). Most of the file is data: about 26 KB per patient.
 
 ## Changing the screens

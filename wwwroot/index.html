@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
@@ -261,12 +261,14 @@
                               :width="a.displayLength * charWidth" :height="view.nRows  * lineHeight" />
                     </g>
 
-                    <g v-else-if="isEditable">
-                        <g v-for="a in view.viewAttributes">
-                            <rect v-for="v in valuesMap[a.attributeId] || []" class="bg-edit"
-                                  :x="a.x * charWidth" :y="lineOrdinal(a,v.seq) * lineHeight - fontSize"
-                                  :width="a.displayLength * charWidth" :height="0.9 * lineHeight" />
-                        </g>
+                    <!--changing values: the row being changed, or one just saved-->
+                    <g v-if="isEditable && rowEdit && rowLineAttribute && view.nRows > 1">
+                        <rect class="row-editing" x="0" :width="80 * charWidth" :height="lineHeight"
+                              :y="(lineOrdinal(rowLineAttribute, rowEdit?.seq ?? 0) - 1) * lineHeight + 4" />
+                    </g>
+                    <g v-if="highlightSeq > 0 && rowLineAttribute">
+                        <rect class="row-saved" x="0" :width="80 * charWidth" :height="lineHeight"
+                              :y="(lineOrdinal(rowLineAttribute, highlightSeq) - 1) * lineHeight + 4" />
                     </g>
 
                     <!--The data values-->
@@ -295,7 +297,15 @@
                               :width="a.displayLength * charWidth" :height="view.nRows * lineHeight"
                               @click="showConfig(a)" />
                     </g>
-                    <g v-else>
+                    <!--changing values, no row open yet: each row on this page can be picked-->
+                    <g v-else-if="isEditable && !rowEdit && rowLineAttribute">
+                        <rect v-for="s in rowSeqs" class="row-pick" x="0" :width="80 * charWidth" :height="lineHeight"
+                              :y="(lineOrdinal(rowLineAttribute, s) - 1) * lineHeight + 4"
+                              @click="rowClicked(s)">
+                            <title>Change this row</title>
+                        </rect>
+                    </g>
+                    <g v-else-if="!rowEdit">
                         <g v-for="a in view.viewAttributes">
                             <rect v-for="v in valuesMap[a.attributeId] || []" class="transparent clickable"
                                   :x="a.x * charWidth" :y="lineOrdinal(a, v.seq) * lineHeight - fontSize"
@@ -314,39 +324,60 @@
                               @click="quarkStatusClicked(i)">{{i.text}}</text>
                     </g>
 
-                    <!--Controls for manual input-->
-                    <g v-if="isEditable && editingValue">
-                        <foreignObject v-if="attribute.dataTypeId!=3"
-                                       :x="attribute.x * charWidth" :y="attribute.y * lineHeight"
-                                       :height="lineHeight" :width="attribute.displayLength * charWidth"
-                                       class="text">
-                            <input v-if="attribute.dataTypeId===4" type="date" class="text" v-model="editingValue.text" v-effect="$el.focus()" />
-                            <input v-else-if="attribute.dataTypeId===2" type="number" class="text" v-model="editingValue.text" v-effect="$el.focus()" />
-                            <input v-else-if="attribute.dataTypeId===7" type="text" class="text" v-model="editingValue.text" v-effect="$el.focus()"
-                                   @input="handleCompositeInput($event, editingValue.text)"
-                                   title="Enter a number, optionally starting with < or > (e.g., 42, <10, >5.5)" />
-                            <input v-else-if="attribute.dataTypeId===8" type="text" class="text"
-                                   v-effect="$el.focus()" :value="editingValue.text"
-                                   @input="handleCompositeTime"
-                                   title="Enter 'PRE', 'POST', or a valid 24-hour time like '14:30'" />
-                            <input v-else type="text" class="text" v-model="editingValue.text" v-effect="$el.focus()" />
+                    <!--Changing a row: an input over each value of the screen's own table-->
+                    <g v-if="isEditable && rowEdit" class="row-edit">
+                        <foreignObject v-for="a in editableAttributes" class="text"
+                                       :x="a.x * charWidth" :y="(lineOrdinal(a, rowEdit?.seq) - 1) * lineHeight + 4"
+                                       :height="lineHeight" :width="editWidth(a) * charWidth">
+                            <input v-if="a.dataTypeId===3" :id="'edit-' + a.attributeId" type="text" readonly
+                                   class="text field-button" :class="{ invalid: rowEdit?.errors?.[a.attributeId] }"
+                                   :value="rowEdit?.draft[a.attributeId]?.text"
+                                   @click="openPicker(a)" @keydown="lookupFieldKeydown($event, a)"
+                                   :title="a.name + ': click, Enter or type to choose; Delete clears'" />
+                            <input v-else-if="a.dataTypeId===6" :id="'edit-' + a.attributeId" type="text" readonly
+                                   class="text field-button" :value="longTextLabel(a)"
+                                   @click="editLongText(a)" @keydown="longTextFieldKeydown($event, a)"
+                                   :title="a.name + ': click or Enter to edit the text'" />
+                            <input v-else :id="'edit-' + a.attributeId" type="text" class="text"
+                                   :class="{ invalid: rowEdit?.errors?.[a.attributeId] }"
+                                   :value="rowEdit?.draft[a.attributeId]?.text"
+                                   @input="setDraft(a, $event.target.value)" @keydown="rowInputKeydown"
+                                   :maxlength="a.dataTypeId === 1 ? 80 : 20"
+                                   :placeholder="editPlaceholder(a)" :title="a.name + editHint(a)" />
                         </foreignObject>
-                        <g v-else>
-                            <rect :x="attribute.x * charWidth" :y="attribute.y * lineHeight" :height="attribute.height * lineHeight"
-                                  :width="(attribute.displayLength + 1) * charWidth"
-                                  class="plotArea">
-                            </rect>
-                            <foreignObject :x="attribute.x * charWidth" :y="attribute.y * lineHeight" :height="attribute.height * lineHeight"
-                                           :width="(attribute.displayLength + 1) * charWidth">
-                                <input type="text" />
-                                <ul :style="{ maxHeight: ((attribute.height ) * lineHeight) + 'px' }">
-                                    <li class="clickable" v-for="item in lookups"
-                                        @click="lookupClicked(item)"
-                                        :title="item.name">{{item.name.substring(0,attribute.displayLength)}}</li>
-                                </ul>
+                    </g>
 
-                            </foreignObject>
-                        </g>
+                    <!--Lookup picker: a plain list, a searchable list, or a search across the screen-->
+                    <g v-if="picker">
+                        <rect class="transparent clickable" x="0" y="0" :width="81 * charWidth" :height="24 * lineHeight" @click="closePicker()" />
+                        <foreignObject :x="picker?.x * charWidth" :y="picker?.y * lineHeight"
+                                       :width="picker?.width * charWidth" :height="pickerHeight * lineHeight">
+                            <div class="picker" :class="'picker-' + picker?.kind" tabindex="0" @keydown="pickerKeydown">
+                                <div v-if="picker?.kind==='full'" class="picker-title">
+                                    {{picker?.attribute.name}}: {{picker?.info.count}} choices. Type part of a name, or a code.
+                                </div>
+                                <input v-if="picker?.kind!=='list'" type="text" class="picker-search" :value="picker?.filter"
+                                       @input="pickerInput" placeholder="Search.." autocomplete="off" />
+                                <ul>
+                                    <li v-for="(l, ix) in pickerRows"
+                                        :class="{ highlight: ix === picker?.highlight, current: ix > 0 && l.name === picker?.current, clear: ix === 0 }"
+                                        @mousedown.prevent="choosePickerRow(l)" @mousemove="picker && (picker.highlight = ix)"
+                                        :title="l.code ? l.code + ': ' + l.name : l.name">
+                                        <span v-if="picker?.kind==='full'" class="code">{{l.code}}</span>{{l.name}}
+                                    </li>
+                                </ul>
+                                <div v-if="picker?.kind==='full'" class="picker-foot">
+                                    {{picker?.loading ? 'Searching..' : (picker?.shown?.length ?? 0) >= 200 ? 'The first 200: type more to narrow them' : (picker?.shown?.length ?? 0) + ' found'}}.
+                                    Up/Down, Enter to choose, Esc to close.
+                                </div>
+                            </div>
+                        </foreignObject>
+                    </g>
+
+                    <!--status line while changing values-->
+                    <g v-if="isEditable && editMessage && !quarkStatus">
+                        <rect class="type-bg" x="0" :y="20 * lineHeight - fontSize" :width="80 * charWidth" :height="0.95 * lineHeight" />
+                        <text class="caption" :x="charWidth" :y="20 * lineHeight">{{editMessage.substring(0, 78)}}<title>{{editMessage}}</title></text>
                     </g>
 
                     <text v-show="nPages>1" class="value"
@@ -369,13 +400,13 @@
                 <g v-if="mainMode===3">
                     <!--long text editor-->
                     <foreignObject x="0" :y="1.5 * lineHeight" :width="80 * charWidth" :height="18 * lineHeight">
-                        <textarea v-model="longText"
-                                  style="width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 2px solid #333; padding: 8px;">    
+                        <textarea v-model="longText" :readonly="!longTextEdit"
+                                  style="width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 2px solid #333; padding: 8px;">
                         </textarea>
                     </foreignObject>
-                    <text class="caption" :x="41 * charWidth" :y="21.5 * lineHeight">Text editor {{longText.Attribute?.name}}</text>
-                    <text class="input" :x="41 * charWidth" :y="22.5 * lineHeight" @click="mainMode=1">Cancel</text>
-                    <text class="input" :x="54 * charWidth" :y="22.5 * lineHeight" @click="saveLongText">Save</text>
+                    <text class="caption" :x="41 * charWidth" :y="21.5 * lineHeight">{{longTextEdit ? 'Changing ' + longTextEdit.name : 'Text'}}</text>
+                    <text class="input" :x="41 * charWidth" :y="22.5 * lineHeight" @click="longTextEdit ? longTextDone(false) : mainMode=1">{{longTextEdit ? 'Cancel' : 'Close'}}</text>
+                    <text v-if="longTextEdit" class="input" :x="54 * charWidth" :y="22.5 * lineHeight" @click="longTextDone(true)">Keep (then Save the row)</text>
 
                 </g>
                 <g v-if="mainMode===4">
@@ -569,6 +600,134 @@
         rect.bg-edit {
             opacity: 1;
             fill: black;
+        }
+
+        /* changing values, a row at a time */
+        rect.row-pick {
+            fill: yellow;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        rect.row-pick:hover {
+            opacity: 0.18;
+        }
+
+        rect.row-editing {
+            fill: steelblue;
+            opacity: 0.45;
+        }
+
+        rect.row-saved {
+            fill: limegreen;
+            opacity: 0.3;
+        }
+
+        .row-edit input.text {
+            border: none;
+            outline: none;
+            box-sizing: border-box;
+            height: 100%;
+            width: 100%;
+            margin: 0;
+            padding: 0 2px;
+            font-family: Fira Code, monospace;
+            font-size: 16.666px;
+            background-color: white;
+            color: black;
+        }
+
+        .row-edit input.text:focus {
+            box-shadow: inset 0 0 0 2px orange;
+        }
+
+        .row-edit input.field-button {
+            cursor: pointer;
+            background-color: lightyellow;
+        }
+
+        .row-edit input.invalid {
+            background-color: mistyrose;
+            box-shadow: inset 0 0 0 2px red;
+        }
+
+        /* the lookup picker */
+        .picker {
+            box-sizing: border-box;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            font-family: Fira Code, monospace;
+            font-size: 16.666px;
+            line-height: 24px;
+            background-color: #0b0b3b;
+            color: white;
+            border: 1px solid yellow;
+            outline: none;
+        }
+
+        .picker ul {
+            flex: 1 1 auto;
+            overflow-y: auto;
+            line-height: 24px;
+            margin: 0;
+        }
+
+        .picker li {
+            padding: 0 6px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            cursor: pointer;
+        }
+
+        .picker li.clear {
+            color: silver;
+            font-style: italic;
+        }
+
+        .picker li.current {
+            color: yellow;
+        }
+
+        .picker li.highlight {
+            background-color: yellow;
+            color: black;
+        }
+
+        .picker .code {
+            display: inline-block;
+            width: 9ch;
+            color: silver;
+        }
+
+        .picker li.highlight .code {
+            color: #333;
+        }
+
+        .picker input.picker-search {
+            flex: 0 0 24px;
+            box-sizing: border-box;
+            border: none;
+            outline: none;
+            padding: 0 6px;
+            font: inherit;
+            background-color: white;
+            color: black;
+        }
+
+        .picker .picker-title, .picker .picker-foot {
+            flex: 0 0 auto;
+            padding: 0 6px;
+            color: yellow;
+        }
+
+        .picker .picker-foot {
+            color: silver;
+        }
+
+        .picker-full {
+            border-width: 2px;
         }
 
         rect.bg-config {

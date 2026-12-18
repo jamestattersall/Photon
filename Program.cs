@@ -55,10 +55,17 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 // Admin page (/Admin endpoints): login adds the PhotonAdmin role to the cookie when the user holds
 // one of AuthSettings:AdminRoles. The cookie scheme is named so the role is read from the cookie.
 const string AdminRole = "PhotonAdmin";
+// Changing patient values (/SaveRow, /DeleteRow): likewise PhotonEdit, for AuthSettings:EditRoles.
+const string EditRole = "PhotonEdit";
 builder.Services.AddAuthorization(options =>
+{
     options.AddPolicy("Admin", policy => policy
         .AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
-        .RequireRole(AdminRole)));
+        .RequireRole(AdminRole));
+    options.AddPolicy("Edit", policy => policy
+        .AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
+        .RequireRole(EditRole));
+});
 // No scheme argument: AddAuthentication(scheme) would replace the cookie as the default scheme,
 // and the data endpoints' RequireAuthorization() would then authenticate with Negotiate.
 builder.Services.AddAuthentication().AddNegotiate();
@@ -131,6 +138,22 @@ if (string.IsNullOrWhiteSpace(connectionString))
 
 Photon.ProtonRepository repository = new(connectionString);
 Photon.QuarkService quark = new(connectionString);
+Photon.ValueEditor editor = new(connectionString);
+
+// lookup picker: all of an attribute's lookups when there are few, otherwise the page searches
+const int LookupPickerItems = 150;
+app.MapGet("/LookupInfo/{attributeId}", async (int attributeId) =>
+    await repository.GetLookupInfo(attributeId, LookupPickerItems)).RequireAuthorization();
+
+app.MapGet("/LookupSearch/{attributeId},{nRows}/{term?}", async (int attributeId, int nRows, string? term) =>
+    await repository.SearchLookups(attributeId, term, nRows)).RequireAuthorization();
+
+// changing patient values, a row at a time (ValueEditor); a refused change comes back as { ok: false, message }
+app.MapPost("/SaveRow", async (Photon.SaveRowRequest request, ClaimsPrincipal user) =>
+    await editor.SaveRow(request, user.Identity?.Name ?? "?")).RequireAuthorization("Edit");
+
+app.MapPost("/DeleteRow", async (Photon.DeleteRowRequest request, ClaimsPrincipal user) =>
+    await editor.DeleteRow(request, user.Identity?.Name ?? "?")).RequireAuthorization("Edit");
 
 app.MapGet("/EntityTypes", async () =>
     await repository.GetEntityTypes()).RequireAuthorization();
@@ -303,6 +326,12 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
             resp.IsAdmin = true;
             cookieClaims.Add(new Claim(ClaimTypes.Role, AdminRole));
         }
+        var editRoles = new HashSet<string>(config.GetSection("AuthSettings:EditRoles").Get<string[]>() ?? [], StringComparer.OrdinalIgnoreCase);
+        if (claimNames.Any(editRoles.Contains))
+        {
+            resp.CanEdit = true;
+            cookieClaims.Add(new Claim(ClaimTypes.Role, EditRole));
+        }
         var cookiePrincipal = new ClaimsPrincipal(
             new ClaimsIdentity(cookieClaims, CookieAuthenticationDefaults.AuthenticationScheme));
 
@@ -326,18 +355,6 @@ app.MapPost("/login", [Authorize(AuthenticationSchemes = NegotiateDefaults.Authe
     }
 });
 
-app.MapPost("/BatchUpdate", async (Photon.BatchRequestDto request) =>
-{
-    try
-    {
-        var result = await repository.ProcessUpdates(request);
-        return result;
-    }
-    catch (Exception ex)
-    {
-        return Results.Problem(detail: ex.Message, statusCode: 500, title: "An error occurred while processing the batch.");
-    }
-}).RequireAuthorization();
 
 // ---- Admin page: edit metadata (attributes, views, lookups, menus, ...); see AdminRepository ----
 Photon.AdminRepository adminRepository = new(connectionString);

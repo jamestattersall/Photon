@@ -1,4 +1,4 @@
-﻿### Photon - A minimal web application to access data copied from a Proton database.
+### Photon - A minimal web application to access data copied from a Proton database.
 
 Requires an MSSQL database in EAV format, copied from a Proton system.
 The importer that creates this copy is included in this repository, in the `ProtonImport` folder (see `ProtonImport/readme.md`). It was previously maintained separately at https://github.com/jamestattersall/Proton2Mssql.
@@ -35,7 +35,7 @@ CREATE LOGIN [IIS APPPOOL\Photon] FROM WINDOWS;
 USE Proton;
 CREATE USER [IIS APPPOOL\Photon] FOR LOGIN [IIS APPPOOL\Photon];
 ALTER ROLE db_datareader ADD MEMBER [IIS APPPOOL\Photon];
-ALTER ROLE db_datawriter ADD MEMBER [IIS APPPOOL\Photon];   -- admin page and BatchStaging
+ALTER ROLE db_datawriter ADD MEMBER [IIS APPPOOL\Photon];   -- admin page and changing patient values
 GRANT EXECUTE ON SCHEMA::dbo TO [IIS APPPOOL\Photon];       -- AttributeUse procedure
 ```
 or, on a development machine only, set the application pool's identity to your own account (IIS Manager → Application Pools → the pool → Advanced Settings → Identity → Custom account). That account's stored password must then be updated whenever it changes.
@@ -50,3 +50,17 @@ The app responds to the same keyboard inputs as Proton as well as mouse clicks.
 
 In addition to the Proton UI, Photon displays a graph of any visible numerical data (by clicking on the field in default mode).
 Advanced mode exposes controls to search for any field, expose configuration details and select an alternative user-defined index or entity type.
+
+#### Changing patient values
+Users holding one of the roles in `AuthSettings:EditRoles` (an array like `AdminRoles`; empty or missing: nobody) can change values, a row at a time. Everyone else can only view, and the server refuses changes from them.
+```json
+"AuthSettings": {
+  "AllowedRoles": [ "AppEditors", "AppViewers" ],
+  "EditRoles": [ "AppEditors" ]
+}
+```
+- **Change** (a menu item with function 5, Change in the Advanced menu, or a screen's menu item with **Allow edits** ticked in the admin page, which is bit 32 of its Flags and opens the screen ready for changes) puts the screen in change mode. Click a row to change it, or **New row** to add one. A screen without dated rows (e.g. identity) has one row, which opens at once.
+- Only values of the screen's own table can be changed; values from other tables and calculated (Quark) values stay as they are. Dates are typed as on screen (dd.mm.yyyy or dd.mm.yy; `t` for today), times as hh:mm (or PRE/POST), qualified numbers as e.g. `<5`.
+- Lookups open a picker that suits their choices: a few short ones drop down as a plain list beside the value; up to 150 get a search box; more, or long names (e.g. Read-coded diagnoses), open a search across the screen that matches part of a name or the start of a code. Keys: Enter/Space/Down open it, typing searches, Up/Down and Enter choose, Delete clears, Esc closes.
+- **Save** (Enter) checks that the row still holds what was shown when it was opened. If it has been changed (or moved) meanwhile, by another user say, nothing is saved and the screen reloads. Rows stay in date order, latest first, so a new row or a changed date may move the row; the page then shows where it went. **Delete row** removes the whole row, including any of its values that the screen doesn't show. Esc cancels the row, then leaves change mode.
+- Each change is logged with the user, table, row and attribute Ids (not the values). The search indexes (patient names, numbers) are not updated when the values they come from change.

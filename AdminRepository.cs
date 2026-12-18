@@ -126,6 +126,10 @@ public sealed class AdminRepository(string connectionString)
             Key = ["MenuId", "Seq"],
             Links = new() { ["MenuId"] = "Menus", ["NextMenuId"] = "Menus", ["StartMenuId"] = "Menus" },
             Choices = new() { ["Function"] = MenuFunctions },
+            // bit 32 of a SCRN item: Proton's data entry menus set it, its retrieval menus don't (main.js doMenuItem)
+            Bits = new() { ["Flags"] = [new(32, "Allow edits: the screen opens ready for changing values (SCRN items)")] },
+            Extras = new() { ["Edits"] = "CASE WHEN t.[Function] = 'SCRN' AND (t.Flags & 32) = 32 THEN 'Yes' ELSE '' END" },
+            GridExtras = ["Edits"],
             Help = new() {
                 ["Seq"] = "Position in the menu; Photon shows items 0-8",
                 ["Function"] = "SCRN = show a view, CHGE = edit a view, RUNT/RUNQ = run a Quark procedure, 1/2/3/5/6 = Proton functions",
@@ -552,6 +556,8 @@ public sealed class AdminTable
     public Dictionary<string, string> Help { get; init; } = [];
     /// <summary>Column → suggested values.</summary>
     public Dictionary<string, string[]> Choices { get; init; } = [];
+    /// <summary>Column → named bits of its value, shown as checkboxes under its field.</summary>
+    public Dictionary<string, AdminBit[]> Bits { get; init; } = [];
     /// <summary>Tables listed under a row of this table: the child rows whose Column is this row's Id.</summary>
     public AdminChild[] Children { get; init; } = [];
     /// <summary>Read-only computed columns added to each row: name → SQL expression over alias t (server constants only).</summary>
@@ -568,6 +574,9 @@ public sealed class AdminTable
 }
 
 public sealed record AdminChild(string Table, string Column, string Title);
+
+/// <summary>A bit of a flags column (Value: the bit, e.g. 32) and what it means.</summary>
+public sealed record AdminBit(int Value, string Label);
 
 public sealed class AdminColumn
 {
