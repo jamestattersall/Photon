@@ -19,7 +19,7 @@ Screens with rows to page through bring up a `*Tabular retrieval` menu (Down/Up 
 
 ## What it copies, and what it doesn't
 
-- **Read from the source:** only metadata tables (`Views`, `ViewAttributes`, `ViewCaptions`, `Attributes`, `Tables`, `Lookups`, `LookupTypes`, `DataTypes`, `EntityTypes`, `IndexTypes`). **No patient values, entities or indexes are read.**
+- **Read from the source:** only metadata tables (`Views`, `ViewAttributes`, `ViewCaptions`, `Attributes`, `Tables`, `Lookups`, `LookupTypes`, `DataTypes`, `EntityTypes`, `IndexTypes`). For the single-file demo's admin page, the column definitions of the admin page's tables are read from `INFORMATION_SCHEMA`. **No patient values, entities or indexes are read.**
 - **Sanitized:** real hospitals, sites and organisations in lookup names, captions and comments become fictional ones (`Sanitizer.cs`). The build then checks every metadata text and **stops if a real place name or site code is left**. If you add screens, add any new names there.
 - **Calculated (Quark) fields** are cleared: the demo has no procedures, so values are stored instead.
 - **Menus and login** are new: one menu tree (`Screens.Menus`) and one user (`UserStarters`) whose Proton password is `DemoPassword`.
@@ -89,8 +89,9 @@ This writes one HTML file (`HtmlFile`, about 1.6 MB for 50 patients) that opens 
 
 - The page is Photon's own front end (`wwwroot/index.html`, `main.js`, `graphics.js`, `petite-vue.js`, the CSS), copied into DemoBuilder's output (`web/`) when DemoBuilder is built and inlined into the file, so rebuild DemoBuilder after changing the front end.
 - `Web/demo-api.js` stands in for the server. `main.js` sends its requests to `window.photonApi` when it exists (`FetchWrapper` and `init`); otherwise the page is unchanged. Each endpoint mirrors the server code it replaces (`GetViewValues`, `GetEntityIdLine`, `NPages`, `DatedValues`, `Indexes`, `Lookups`, `AttributeConfig`, `AttributeUse`, `Menu`, `LongText`), which the comments name, so change both sides together.
-- There is no Windows login: the login page shows only the Proton password, with a note of the demo password. Quark procedures don't run, and there is no Admin link.
+- There is no Windows login: the login page shows only the Proton password, with a note of the demo password. Quark procedures don't run.
 - Values can be changed as in Photon (Change on a screen's menu, or in the Advanced menu), with the same checks; `demo-api.js` applies the changes to the data in the page, so they last until the page is reloaded and the file itself never changes.
+- The **Admin** link opens Photon's admin page over the main page, as in Photon: screens, attributes, lookups, menus (e.g. a menu item's *Allow edits*) and so on can be changed, with the same checks, and show on the screens on **Back to Photon**. Like value changes, they last until the page is reloaded. `demo-api.js` answers the `/Admin` requests; the admin page's tables and columns come from `AdminRepository.cs`, which DemoBuilder compiles, so the demo's admin page matches Photon's.
 - The data (metadata, patients, indexes) is gzipped JSON in the page, unpacked by the browser (`DecompressionStream`). Most of the file is data: about 26 KB per patient.
 
 ## Changing the screens

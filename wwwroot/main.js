@@ -669,6 +669,8 @@ const app = reactive({
             this.userName = data.userName;
             this.requireNetworkLogin = data.requireNetworkLogin;
             this.loginMessage = data.loginMessage ?? '';
+            // its admin page (over this one) changed the metadata
+            window.addEventListener('photon-metadata-changed', () => this.reloadMetadata());
             return;
         }
 
@@ -704,6 +706,28 @@ const app = reactive({
         if (!/^\d{2}:\d{2}$/.test(time)) return time;
 
         return a.displayLength > 4 ? time : time.replace(':', '');
+    },
+    // the metadata changed: screens, menus and the start menu again, staying on the same patient, screen
+    // and page where they still exist (a row being changed stays open on the screen it was opened on)
+    async reloadMetadata() {
+        if (!this.userStarter) return
+        const types = await fetchWrapper.get('EntityTypes')
+        this.entityTypes = types
+        const entityType = types.find(t => t.id == this.entityType?.id) ?? types.find(t => t.id == this.userStarter.entityTypeId)
+        if (!entityType) return
+        this.entityType = entityType
+        this.views = entityType.views
+        this.userStarter.menu = await fetchWrapper.get('Menu/' + this.userStarter.menu.id)
+        if (!this.isEditable && this.menu?.id > 0) this.menu = await fetchWrapper.get('Menu/' + this.menu.id)
+        if (this.rowEdit) return
+        const view = entityType.views.find(v => v.id == this.view?.id)
+        if (!view) return
+        this.view = view
+        if (this.entityId > 0) {
+            this.getIdValues()
+            this.getMainValues(this.page)
+            this.getNPages()
+        }
     },
     getEntityTypes() {
         fetchWrapper

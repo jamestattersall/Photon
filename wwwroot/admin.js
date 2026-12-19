@@ -2,13 +2,16 @@ import { createApp, reactive } from './petite-vue.js?module'
 
 // Admin page: create, edit and delete Proton metadata through the /Admin endpoints (AdminRepository.cs).
 // Relative URLs, so the page works under an IIS sub-application (see main.js).
-const BASE_URL = new URL('.', window.location.href).href
+// (the single-file demo's admin page, an about:srcdoc frame, has no base URL and fetches nothing)
+const BASE_URL = window.photonApi ? '' : new URL('.', window.location.href).href
 const PAGE_SIZE = 25
 const CHILD_ROWS = 500
 // child rows the server deletes with their parent (AdminRepository Cascade)
 const CASCADES = { Views: 'Its attributes and captions are deleted too.', Menus: 'Its items are deleted too.' }
 
 async function api(url, body) {
+    // the single-file demo answers in the page (DemoBuilder Web/demo-api.js); a refusal is thrown with its message
+    if (window.photonApi) return body === undefined ? window.photonApi.get(url) : window.photonApi.post(url, body)
     const response = await fetch(BASE_URL + url, body === undefined
         ? { method: 'GET', credentials: 'include', headers: { 'Accept': 'application/json' } }
         : {
@@ -75,7 +78,8 @@ const admin = reactive({
         this.table = t
         this.stack = []
         this.list = { rows: [], total: 0, page: 0, search: '', loading: false }
-        history.replaceState(null, '', '#' + t.name)
+        // the table in the URL, to come back to it; not allowed in the single-file demo's frame (about:srcdoc)
+        try { history.replaceState(null, '', '#' + t.name) } catch { }
         this.loadList()
     },
     async loadList() {

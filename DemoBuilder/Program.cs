@@ -30,7 +30,7 @@ public static class Program
                 // one HTML file with the page and the data: the target database isn't touched
                 Log.Information("Generating {Patients} patients, {Years} years to {End}, for {File}..",
                     settings.Patients, settings.Years, end, settings.HtmlFile);
-                var html = new HtmlWriter(meta, settings.DemoPassword);
+                var html = new HtmlWriter(meta, settings.DemoPassword, settings.SourceConnectionString);
                 foreach (var patient in new PatientGenerator(settings, end, meta).Generate()) html.Add(patient);
                 html.Write(settings.HtmlFile);
                 Log.Information("Open it in a browser. Proton password: {Password}", settings.DemoPassword);

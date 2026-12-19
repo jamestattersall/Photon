@@ -159,6 +159,13 @@ public sealed class AdminRepository(string connectionString)
     }
 
     /// <summary>The editable tables with their columns, for the admin page.</summary>
+    /// <summary>
+    /// For DemoBuilder's single-file demo (which compiles this file): each table's Cascade as [child table, column].
+    /// Its References and Extras are SQL, so DemoBuilder/Web/demo-api.js repeats them: change both.
+    /// </summary>
+    public static Dictionary<string, string[][]> DemoCascades() => Specs.Where(s => s.Cascade.Length > 0)
+        .ToDictionary(s => s.Name, s => s.Cascade.Select(c => new[] { c.Table, c.Column }).ToArray());
+
     public async Task<IEnumerable<AdminTable>> GetTables()
     {
         await LoadColumns();

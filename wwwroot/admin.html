@@ -179,8 +179,10 @@
                     </div>
                 </div>
 
-                <!-- editor for the row on top of the stack -->
-                <div v-if="editor">
+                <!-- editor for the row on top of the stack. A one-item v-for, not v-if: inside, "editor" is the
+                     loop's item, which petite-vue keeps while it takes the block down (with v-if, bindings ran
+                     again after Close had set the stack's editor to null) -->
+                <div v-for="editor in (editor ? [editor] : [])">
 
                     <nav>
                         <ol class="breadcrumb">
