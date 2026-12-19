@@ -3,7 +3,7 @@
 Requires an MSSQL database in EAV format, copied from a Proton system.
 The importer that creates this copy is included in this repository, in the `ProtonImport` folder (see `ProtonImport/readme.md`). It was previously maintained separately at https://github.com/jamestattersall/Proton2Mssql.
 
-This repository contains two projects, both built from `Photon.sln`:
+This repository contains three projects, all built from `Photon.sln`:
 - **Photon** - an html/javascript user interface viewed in a web browser, served by a .NET 11/Dapper web API.
 - **ProtonImport** - a console application that reads a Proton database and copies its metadata and data into MSSQL.
 - **DemoBuilder** - a console application that builds a small demonstration database with fake patients and a reduced set of screens, from a real copy's metadata (see `DemoBuilder/readme.md`).
@@ -64,3 +64,18 @@ Users holding one of the roles in `AuthSettings:EditRoles` (an array like `Admin
 - Lookups open a picker that suits their choices: a few short ones drop down as a plain list beside the value; up to 150 get a search box; more, or long names (e.g. Read-coded diagnoses), open a search across the screen that matches part of a name or the start of a code. Keys: Enter/Space/Down open it, typing searches, Up/Down and Enter choose, Delete clears, Esc closes.
 - **Save** (Enter) checks that the row still holds what was shown when it was opened. If it has been changed (or moved) meanwhile, by another user say, nothing is saved and the screen reloads. Rows stay in date order, latest first, so a new row or a changed date may move the row; the page then shows where it went. **Delete row** removes the whole row, including any of its values that the screen doesn't show. Esc cancels the row, then leaves change mode.
 - Each change is logged with the user, table, row and attribute Ids (not the values). The search indexes (patient names, numbers) are not updated when the values they come from change.
+
+#### Admin page (metadata)
+Users holding one of the roles in `AuthSettings:AdminRoles` see an **Admin** link at the foot of the main page. It opens the admin page (`admin.html`), where the metadata that shapes the screens can be created, changed and deleted: entity types, index types, tables, attributes, views (with their attributes and captions), lookup types, lookups and menus (with their items). Data types can only be viewed.
+- Pick a table on the left, search its list and click a row to edit it. Fields that hold another row's Id show that row's name, with a **Find** button to search for it. Rows listed under a row (a view's attributes, a menu's items) open the same way, and **Add** creates one.
+- A view's editor shows its layout on Proton's 80x20 character grid: drag a caption or an attribute to move it, which saves its new position.
+- A menu item's **Allow edits** checkbox (bit 32 of its Flags) makes a screen item open its screen ready for changes (see *Changing patient values*). The item list's **Edits** column shows which items have it.
+- Links are checked on save, and a row that something else still uses (a lookup type with lookups, a view on an entity type's ID line, ...) can't be deleted; the page says what uses it. Deleting a view or a menu deletes its attributes and captions, or its items, too.
+- Changes are written to the database straight away. ProtonImport's *load/update metadata* re-syncs these tables from Proton, so it overwrites edits made here.
+
+### Demonstration
+DemoBuilder (see `DemoBuilder/readme.md`) builds a demonstration database with fictional patients, or a single HTML file (`Output=Html`) that runs from disk in a browser with no server, database or Windows login (the Proton password is `demo`). The single-file demo is the full Photon page:
+- patient values can be changed row by row, as above;
+- the **Admin** link opens the admin page over the main page, where screens, attributes, lookups and menus (e.g. a menu item's *Allow edits*) can be changed with the same checks. **Back to Photon** shows the changes on the screens.
+
+Changes made in the single-file demo, to values or metadata, last until the page is reloaded: the file itself never changes.
